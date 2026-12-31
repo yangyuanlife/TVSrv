@@ -8,8 +8,29 @@ let currentSeries = null;
 let currentEpisode = null;
 let lastReport = 0;
 let pendingSeek = null;
+const scrollMemory = {};
 
 const $ = id => document.getElementById(id);
+
+// 每个页面（以及每个分类的剧集列表）单独记忆滚动位置，互不干扰
+function currentScrollKey() {
+  const t = document.querySelector('.tab.active');
+  if (!t) return '';
+  const name = t.id.replace(/^tab-/, '');
+  if (name === 'library') {
+    return (!currentCategory || $('seriesSection').classList.contains('hidden'))
+      ? 'library:home' : 'library:' + currentCategory.id;
+  }
+  return name;
+}
+function saveScroll() {
+  const key = currentScrollKey();
+  if (key) scrollMemory[key] = $('tab-' + key.split(':')[0]).scrollTop;
+}
+function restoreScroll(key, top = null) {
+  const el = $('tab-' + key.split(':')[0]);
+  if (el) el.scrollTop = top == null ? (scrollMemory[key] || 0) : top;
+}
 
 async function api(path, opts = {}) {
   const headers = Object.assign({}, opts.headers || {});
@@ -55,6 +76,7 @@ function fmtBytes(bytes) {
 
 function logout() {
   token = ''; me = null; currentCategory = null; currentSeries = null;
+  Object.keys(scrollMemory).forEach(k => delete scrollMemory[k]);
   localStorage.removeItem('tvl_token');
   document.body.classList.remove('in-detail');
   $('player').pause();
@@ -63,14 +85,20 @@ function logout() {
   $('loginErr').textContent = '';
 }
 
-function switchTab(name) {
+function switchTab(name, opts = {}) {
+  saveScroll();
   document.body.classList.toggle('in-detail', name === 'detail');
   document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-' + name));
-  if (name === 'library') loadCategories();
-  if (name === 'config') loadConfig();
-  if (name === 'users') loadUsers();
-  if (name === 'tvbox') loadTvbox();
+  if (opts.reload !== false) {
+    if (name === 'library') loadCategories();
+    if (name === 'config') loadConfig();
+    if (name === 'users') loadUsers();
+    if (name === 'tvbox') loadTvbox();
+  }
+  // 详情页每次进入回到顶部，其余页面恢复各自记忆的位置
+  const key = name === 'library' && opts.reload !== false ? 'library:home' : name;
+  restoreScroll(key, opts.resetScroll ? 0 : null);
 }
 
 $('loginForm').addEventListener('submit', async e => {
@@ -205,16 +233,15 @@ function renderCategoryGrid() {
 }
 
 async function openCategory(cat) {
-  if (!cat) { switchTab('library'); return; }
+  if (!cat) { currentCategory = null; switchTab('library'); return; }
   currentCategory = cat;
-  document.body.classList.remove('in-detail');
-  document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === 'library'));
-  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-library'));
+  switchTab('library', { reload: false, resetScroll: true });
   $('categorySection').classList.add('hidden');
   $('seriesSection').classList.remove('hidden');
   $('backToCatBtn').textContent = '← ' + cat.name;
   $('searchInput').value = '';
   await loadSeries();
+  restoreScroll('library:' + cat.id);
 }
 
 async function loadSeries() {
@@ -250,7 +277,7 @@ function renderGrid() {
 // ---- 详情页 ----
 function openDetail(s, autoPlayLabel = null) {
   currentSeries = s;
-  switchTab('detail');
+  switchTab('detail', { resetScroll: true });
   $('player').pause();
   $('player').removeAttribute('src');
   $('playerWrap').classList.add('hidden');

@@ -45,6 +45,8 @@
     <main>
       <!-- 剧集库：先分类，点进去才是剧集列表 -->
       <section id="tab-library" class="tab active">
+      <div class="tab-inner">
+
         <div id="categorySection">
           <div id="continueSection" class="hidden">
             <div class="section-title">继续观看 <button id="clearHistoryBtn" class="btn ghost xs">清空记录</button></div>
@@ -69,10 +71,13 @@
           <div id="emptyTip" class="empty hidden">该分类下还没有剧集。</div>
           <div id="seriesGrid" class="grid"></div>
         </div>
+      </div>
       </section>
 
       <!-- 剧集详情 / 播放（深色大屏布局） -->
       <section id="tab-detail" class="tab detail-view">
+      <div class="tab-inner">
+
         <button id="backBtn" class="btn dark-ghost sm">← 返回分类</button>
         <div class="detail-layout">
           <div class="detail-main">
@@ -108,10 +113,13 @@
             <div id="relatedList"></div>
           </aside>
         </div>
+      </div>
       </section>
 
       <!-- 服务端配置 -->
       <section id="tab-config" class="tab">
+      <div class="tab-inner">
+
         <h2>服务端配置</h2>
         <p class="muted">先为每个分类填写名称，再指定对应的剧集目录；服务端会扫描每个分类目录下的子目录作为剧集，读取 folder.jpg 作为海报。</p>
         <div class="form-card">
@@ -131,10 +139,13 @@
           <div>服务端口：<code id="cfgPort"></code></div>
           <div class="muted small">修改 appsettings.json 中的管理员密码后需重启服务，且仅在首次初始化（data/users.json 不存在）时生效；日常改密请用「修改密码」页。</div>
         </div>
+      </div>
       </section>
 
       <!-- 用户管理 -->
       <section id="tab-users" class="tab">
+      <div class="tab-inner">
+
         <h2>用户管理</h2>
         <p class="muted">在这里创建的用户，可在其他设备的网页或 TVBox 上用该用户名和密码登录 / 配置。</p>
         <div class="split">
@@ -156,10 +167,13 @@
             </table>
           </div>
         </div>
+      </div>
       </section>
 
       <!-- TVBox 配置 -->
       <section id="tab-tvbox" class="tab">
+      <div class="tab-inner">
+
         <h2>TVBox / 影视仓库配置</h2>
         <p class="muted">把下面这段配置填入 TVBox 类 App 的「配置地址」。它已绑定当前登录用户的凭证，其他端请先用对应用户名密码登录本页再复制。</p>
         <div class="form-card">
@@ -173,10 +187,13 @@
           2. 其他设备打开 <code id="myUrl"></code>，用该账号密码登录；<br>
           3. 在该设备的「TVBox 配置」页复制专属配置地址，填入电视上的影视仓库。
         </div>
+      </div>
       </section>
 
       <!-- 修改密码 -->
       <section id="tab-password" class="tab">
+      <div class="tab-inner">
+
         <h2>修改密码</h2>
         <div class="form-card narrow">
           <label>原密码</label>
@@ -188,6 +205,7 @@
           <button id="changePwdBtn" class="btn primary">更新密码</button>
           <div id="pwdMsg" class="msg"></div>
         </div>
+      </div>
       </section>
     </main>
     <div id="toast" class="toast hidden"></div>
