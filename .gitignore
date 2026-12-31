@@ -1,0 +1,20 @@
+# 本地配置（含自定义管理员密码，禁止提交）
+appsettings.json
+appsettings.*.local.json
+
+# 运行时数据（用户、密钥、历史、自动生成的初始密码）
+data/
+
+# 构建与发布产物
+bin/
+obj/
+publish/
+.tmp-test/
+.tmp-verify/
+
+# 系统 / 编辑器文件
+.DS_Store
+Thumbs.db
+*.user
+.vs/
+.vscode/
