@@ -65,6 +65,15 @@
           <div class="bar">
             <button id="backToCatBtn" class="btn ghost sm">← 全部分类</button>
             <input id="searchInput" class="search" type="search" placeholder="搜索剧名…">
+            <select id="sortSelect" class="sort-select" title="排序方式">
+              <option value="default">排序·默认</option>
+              <option value="rating">排序·高分</option>
+              <option value="recent">排序·最新</option>
+            </select>
+            <div class="layout-switch" role="group" aria-label="封面版面">
+              <button id="layoutPortraitBtn" type="button" class="layout-btn active">▯ 竖版</button>
+              <button id="layoutWideBtn" type="button" class="layout-btn">▭ 横版</button>
+            </div>
             <button id="refreshBtn" class="btn ghost sm">刷新列表</button>
             <span id="libCount" class="muted"></span>
           </div>
@@ -91,6 +100,10 @@
                 <div class="detail-actions">
                   <button id="playMainBtn" class="btn play-now">▶ 立即观看</button>
                   <button id="resumeBtn" class="btn dark-ghost hidden">继续观看</button>
+                  <div id="ratingBar" class="rating-bar" title="给这部剧打分">
+                    <span class="rating-label">评分</span>
+                    <span id="ratingStars" class="rating-stars"></span>
+                  </div>
                   <button id="editMetaBtn" class="btn dark-ghost admin-only">✎ 编辑名称/简介</button>
                   <button id="deleteSeriesBtn" class="btn danger-ghost admin-only">🗑 删除整部剧集</button>
                 </div>

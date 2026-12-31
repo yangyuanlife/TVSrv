@@ -402,6 +402,7 @@ api.MapDelete("/series", ([FromBody] DeleteSeriesReq req, HttpContext ctx) =>
         var info = deletes.DeleteSeries(req.CategoryId!, req.MetaPath, req.FolderName);
         if (info == null) return Results.Json(new { error = "找不到该视频或剧集目录" }, statusCode: 404);
         store.PruneHistory(info.SeriesId);
+        store.PruneRatings(info.SeriesId);
         return Results.Ok(new
         {
             ok = true, seriesId = info.SeriesId,
@@ -450,6 +451,24 @@ api.MapDelete("/episode", ([FromBody] DeleteEpisodeReq req, HttpContext ctx) =>
     {
         return Results.Json(new { error = "删除失败：" + ex.Message }, statusCode: 500);
     }
+});
+
+// ---- 剧集评分（按用户隔离，1~5 星） ----
+api.MapGet("/ratings", (HttpContext ctx) =>
+{
+    var user = CurrentUser(ctx);
+    if (user == null) return Results.Unauthorized();
+    return Results.Ok(store.Ratings(user.Id));
+});
+
+api.MapPost("/ratings", (RatingReq req, HttpContext ctx) =>
+{
+    var user = CurrentUser(ctx);
+    if (user == null) return Results.Unauthorized();
+    if (string.IsNullOrWhiteSpace(req.SeriesId))
+        return Results.Json(new { error = "缺少剧集 ID" }, statusCode: 400);
+    store.SetRating(user.Id, req.SeriesId, req.Stars);
+    return Results.Ok(new { ratings = store.Ratings(user.Id) });
 });
 
 // ---- 播放历史（按用户隔离） ----
@@ -606,6 +625,7 @@ public sealed record CoverPreviewReq(string? CategoryId, string? FolderName, str
 public sealed record CoverApplyReq(string? CategoryId, string? FolderName, string? MetaPath, string? Batch, int Index);
 public sealed record ProgressReq(string? CategoryId, string? SeriesId, string? SeriesName,
     string? EpisodeLabel, double Position, double Duration);
+public sealed record RatingReq(string? SeriesId, int Stars);
 
 public sealed class WebAssets
 {

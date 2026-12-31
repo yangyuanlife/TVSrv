@@ -55,11 +55,13 @@ public sealed class Store
     private ServerConfig _config = new();
     private byte[] _secret = Array.Empty<byte>();
     private Dictionary<string, Dictionary<string, ProgressRecord>> _history = new();
+    private Dictionary<string, Dictionary<string, int>> _ratings = new();
 
     public string UsersPath => Path.Combine(_dataDir, "users.json");
     public string ConfigPath => Path.Combine(_dataDir, "config.json");
     public string SecretPath => Path.Combine(_dataDir, "secret.key");
     public string HistoryPath => Path.Combine(_dataDir, "history.json");
+    public string RatingsPath => Path.Combine(_dataDir, "ratings.json");
     public string AdminPasswordPath => Path.Combine(_dataDir, "admin-password.txt");
 
     public Store(IConfiguration cfg, string? dataDirOverride = null)
@@ -120,6 +122,18 @@ public sealed class Store
                 catch (Exception ex)
                 {
                     Console.WriteLine($"[警告] 读取 history.json 失败: {ex.Message}");
+                }
+            }
+            if (File.Exists(RatingsPath))
+            {
+                try
+                {
+                    _ratings = JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, int>>>(
+                        File.ReadAllText(RatingsPath, Encoding.UTF8), JsonOpts) ?? new();
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[警告] 读取 ratings.json 失败: {ex.Message}");
                 }
             }
 
@@ -197,6 +211,11 @@ public sealed class Store
         File.WriteAllText(HistoryPath, JsonSerializer.Serialize(_history, JsonOpts), new UTF8Encoding(false));
     }
 
+    private void SaveRatingsLocked()
+    {
+        File.WriteAllText(RatingsPath, JsonSerializer.Serialize(_ratings, JsonOpts), new UTF8Encoding(false));
+    }
+
     public void SaveProgress(string userId, ProgressRecord rec)
     {
         lock (_lock)
@@ -254,6 +273,45 @@ public sealed class Store
                 foreach (var k in keys) { map.Remove(k); changed = true; }
             }
             if (changed) SaveHistoryLocked();
+        }
+    }
+
+    // ---- 用户评分（按用户隔离，1~5 星；0 表示取消评分） ----
+    public Dictionary<string, int> Ratings(string userId)
+    {
+        lock (_lock)
+        {
+            return _ratings.TryGetValue(userId, out var map)
+                ? new Dictionary<string, int>(map)
+                : new Dictionary<string, int>();
+        }
+    }
+
+    public void SetRating(string userId, string seriesId, int stars)
+    {
+        if (string.IsNullOrWhiteSpace(seriesId)) return;
+        lock (_lock)
+        {
+            if (!_ratings.TryGetValue(userId, out var map))
+            {
+                map = new Dictionary<string, int>();
+                _ratings[userId] = map;
+            }
+            if (stars >= 1 && stars <= 5) map[seriesId] = stars;
+            else map.Remove(seriesId);
+            SaveRatingsLocked();
+        }
+    }
+
+    /// <summary>删除剧集后清理所有用户的对应评分。</summary>
+    public void PruneRatings(string seriesId)
+    {
+        lock (_lock)
+        {
+            var changed = false;
+            foreach (var map in _ratings.Values)
+                changed |= map.Remove(seriesId);
+            if (changed) SaveRatingsLocked();
         }
     }
 

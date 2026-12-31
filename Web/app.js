@@ -8,9 +8,29 @@ let currentSeries = null;
 let currentEpisode = null;
 let lastReport = 0;
 let pendingSeek = null;
+let ratings = {};
+let coverLayout = localStorage.getItem('tvl_cover_layout') === 'wide' ? 'wide' : 'portrait';
+let sortMode = localStorage.getItem('tvl_sort_mode') || 'default';
 const scrollMemory = {};
 
 const $ = id => document.getElementById(id);
+
+function applyLayout() {
+  const wide = coverLayout === 'wide';
+  $('layoutPortraitBtn').classList.toggle('active', !wide);
+  $('layoutWideBtn').classList.toggle('active', wide);
+  $('seriesGrid').classList.toggle('layout-wide', wide);
+  $('tab-detail').classList.toggle('layout-wide', wide);
+}
+
+function oneLine(text) {
+  return (text || '').trim().replace(/\s+/g, ' ');
+}
+
+async function loadRatings() {
+  try { ratings = await api('/api/ratings'); }
+  catch { ratings = {}; }
+}
 
 // 每个页面（以及每个分类的剧集列表）单独记忆滚动位置，互不干扰
 function currentScrollKey() {
@@ -112,15 +132,18 @@ $('loginForm').addEventListener('submit', async e => {
     token = r.token; me = r;
     localStorage.setItem('tvl_token', token);
     $('loginPass').value = '';
-    enterApp();
+    await enterApp();
   } catch (err) { $('loginErr').textContent = err.message; }
 });
 
-function enterApp() {
+async function enterApp() {
   $('loginView').classList.add('hidden');
   $('appView').classList.remove('hidden');
   $('whoami').textContent = me.username + (me.isAdmin ? '（管理员）' : '');
   document.querySelectorAll('.admin-only').forEach(b => b.classList.toggle('hidden', !me.isAdmin));
+  $('sortSelect').value = sortMode;
+  applyLayout();
+  await loadRatings();
   switchTab('library');
 }
 
@@ -131,6 +154,24 @@ $('backToCatBtn').onclick = () => { currentCategory = null; switchTab('library')
 $('refreshCatBtn').onclick = () => loadCategories();
 $('refreshBtn').onclick = () => loadSeries();
 $('searchInput').addEventListener('input', () => renderGrid());
+$('sortSelect').value = sortMode;
+$('sortSelect').onchange = () => {
+  sortMode = $('sortSelect').value;
+  localStorage.setItem('tvl_sort_mode', sortMode);
+  renderGrid();
+};
+$('layoutPortraitBtn').onclick = () => {
+  coverLayout = 'portrait';
+  localStorage.setItem('tvl_cover_layout', coverLayout);
+  applyLayout();
+  renderGrid();
+};
+$('layoutWideBtn').onclick = () => {
+  coverLayout = 'wide';
+  localStorage.setItem('tvl_cover_layout', coverLayout);
+  applyLayout();
+  renderGrid();
+};
 
 // ---- 播放历史 ----
 async function loadHistory() {
@@ -255,29 +296,78 @@ async function loadSeries() {
 function renderGrid() {
   const kw = $('searchInput').value.trim().toLowerCase();
   // 支持中文原名与拼音首字母（服务端生成 s.initials，如「西游记」→ xyj）
-  const list = kw ? series.filter(s =>
+  const list = (kw ? series.filter(s =>
     s.name.toLowerCase().includes(kw) || (s.initials || '').includes(kw)
-  ) : series;
+  ) : [...series]);
+  if (sortMode === 'rating') {
+    list.sort((a, b) => (ratings[b.id] || 0) - (ratings[a.id] || 0)
+      || (b.updatedAt || 0) - (a.updatedAt || 0)
+      || a.name.localeCompare(b.name, 'zh'));
+  } else if (sortMode === 'recent') {
+    list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)
+      || (parseInt(b.year, 10) || 0) - (parseInt(a.year, 10) || 0)
+      || a.name.localeCompare(b.name, 'zh'));
+  }
   $('libCount').textContent = `共 ${list.length} 部剧集`;
   $('emptyTip').classList.toggle('hidden', list.length > 0);
   const grid = $('seriesGrid');
+  const wide = coverLayout === 'wide';
+  grid.classList.toggle('layout-wide', wide);
   grid.innerHTML = '';
   for (const s of list) {
     const card = document.createElement('div');
-    card.className = 'card';
+    card.className = 'card' + (wide ? ' wide' : '');
     const poster = s.picUrl ? `<img src="${s.picUrl}" alt="" onerror="this.style.display='none'">` : '🎬';
-    card.innerHTML = `<div class="poster">${poster}</div><div class="meta"><div class="title"></div><div class="sub"></div></div>`;
+    const meta = wide
+      ? `<div class="meta"><div class="title-row"><div class="title"></div><div class="sub"></div></div><div class="plot"></div></div>`
+      : `<div class="meta"><div class="title"></div><div class="sub"></div><div class="plot"></div></div>`;
+    card.innerHTML = `<div class="poster">${poster}</div>${meta}`;
     card.querySelector('.title').textContent = s.name;
-    card.querySelector('.sub').textContent = s.remarks;
+    card.querySelector('.sub').textContent = s.remarks || '';
+    card.querySelector('.plot').textContent = oneLine(s.plot) || s.remarks || '暂无简介';
+    card.title = s.name + (s.plot ? '\n' + oneLine(s.plot) : '');
     card.onclick = () => openDetail(s);
     grid.appendChild(card);
   }
+}
+
+// ---- 详情页评分 ----
+function renderRatingBar() {
+  const box = $('ratingStars');
+  box.innerHTML = '';
+  const cur = currentSeries ? (ratings[currentSeries.id] || 0) : 0;
+  for (let i = 1; i <= 5; i++) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'rating-star' + (i <= cur ? ' on' : '');
+    b.textContent = '★';
+    b.title = `${i} 星` + (i === cur ? '（再点一次取消）' : '');
+    b.onclick = () => rateCurrent(i);
+    box.appendChild(b);
+  }
+}
+
+async function rateCurrent(stars) {
+  if (!currentSeries) return;
+  const id = currentSeries.id;
+  const next = (ratings[id] || 0) === stars ? 0 : stars;
+  try {
+    const r = await api('/api/ratings', { method: 'POST', body: { seriesId: id, stars: next } });
+    if (r.ratings) ratings = r.ratings;
+    else if (next) ratings[id] = next;
+    else delete ratings[id];
+    renderRatingBar();
+    renderGrid();
+    toast(next ? `已评分 ${next} 星` : '已取消评分');
+  } catch (err) { toast(err.message); }
 }
 
 // ---- 详情页 ----
 function openDetail(s, autoPlayLabel = null) {
   currentSeries = s;
   switchTab('detail', { resetScroll: true });
+  applyLayout();
+  renderRatingBar();
   $('player').pause();
   $('player').removeAttribute('src');
   $('playerWrap').classList.add('hidden');
@@ -504,6 +594,7 @@ $('confirmDeleteBtn').onclick = async () => {
       $('playerWrap').classList.add('hidden');
       currentEpisode = null;
       history = history.filter(h => h.seriesId !== seriesId);
+      delete ratings[seriesId];
       currentSeries = null;
       closeDeleteModal();
       toast(r.message || '已删除');
