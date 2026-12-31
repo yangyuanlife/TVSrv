@@ -29,7 +29,17 @@ function oneLine(text) {
 
 async function loadRatings() {
   try { ratings = await api('/api/ratings'); }
-  catch { ratings = {}; }
+  catch { /* 网络波动时保留已有评分，避免高分排序跳动 */ }
+  return ratings;
+}
+
+// 与 Android TV 端共用服务端评分：切回页面、进入详情或定时同步最新星级
+async function syncRatings() {
+  if (!me || !token) return;
+  renderRatingBar();
+  await loadRatings();
+  renderRatingBar();
+  renderGrid();
 }
 
 // 每个页面（以及每个分类的剧集列表）单独记忆滚动位置，互不干扰
@@ -148,6 +158,9 @@ async function enterApp() {
 }
 
 $('logoutBtn').onclick = logout;
+document.addEventListener('visibilitychange', () => { if (!document.hidden) syncRatings(); });
+window.addEventListener('focus', () => syncRatings());
+setInterval(() => { if (!document.hidden) syncRatings(); }, 15000);
 document.querySelectorAll('.nav-btn').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
 $('backBtn').onclick = () => openCategory(currentCategory);
 $('backToCatBtn').onclick = () => { currentCategory = null; switchTab('library'); };
@@ -367,7 +380,7 @@ function openDetail(s, autoPlayLabel = null) {
   currentSeries = s;
   switchTab('detail', { resetScroll: true });
   applyLayout();
-  renderRatingBar();
+  syncRatings();
   $('player').pause();
   $('player').removeAttribute('src');
   $('playerWrap').classList.add('hidden');
