@@ -32,12 +32,27 @@ jobs:
               -o "out/$rid"
             cp appsettings.example.json "out/$rid/appsettings.json"
           done
+          # 随包附带 ffmpeg 静态二进制，用于 Web 自动封面随机抽帧（离线可用）
+          FFMPEG_TAG=b6.1.1
+          for spec in \
+            "win-x64:ffmpeg-win32-x64.gz:ffmpeg.exe" \
+            "osx-arm64:ffmpeg-darwin-arm64.gz:ffmpeg" \
+            "osx-x64:ffmpeg-darwin-x64.gz:ffmpeg"; do
+            IFS=: read -r rid asset bin <<< "$spec"
+            mkdir -p "out/$rid/tools"
+            gh release download "$FFMPEG_TAG" -R eugeneware/ffmpeg-static \
+              -p "$asset" -O "out/$rid/tools/$asset" --clobber
+            gzip -dc "out/$rid/tools/$asset" > "out/$rid/tools/$bin"
+            rm -f "out/$rid/tools/$asset"
+            chmod +x "out/$rid/tools/$bin"
+          done
           for rid in osx-arm64 osx-x64; do
             chmod +x "out/$rid/TVSrv"
             cat > "out/$rid/启动.command" <<'EOF'
           #!/bin/bash
           cd "$(dirname "$0")"
-          chmod +x ./TVSrv
+          chmod +x ./TVSrv ./tools/ffmpeg
+          xattr -dr com.apple.quarantine ./tools/ffmpeg 2>/dev/null || true
           ./TVSrv
           EOF
             chmod +x "out/$rid/启动.command"

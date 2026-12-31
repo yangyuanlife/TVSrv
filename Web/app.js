@@ -219,7 +219,10 @@ async function loadSeries() {
 
 function renderGrid() {
   const kw = $('searchInput').value.trim().toLowerCase();
-  const list = kw ? series.filter(s => s.name.toLowerCase().includes(kw)) : series;
+  // 支持中文原名与拼音首字母（服务端生成 s.initials，如「西游记」→ xyj）
+  const list = kw ? series.filter(s =>
+    s.name.toLowerCase().includes(kw) || (s.initials || '').includes(kw)
+  ) : series;
   $('libCount').textContent = `共 ${list.length} 部剧集`;
   $('emptyTip').classList.toggle('hidden', list.length > 0);
   const grid = $('seriesGrid');
@@ -370,15 +373,109 @@ $('player').addEventListener('ended', () => {
   }
 });
 
-// ---- 编辑名称与简介 ----
+// ---- 编辑名称、简介与自动封面 ----
+let coverCandidates = null;
+let selectedCoverIndex = -1;
+
+function resetCoverCandidates() {
+  coverCandidates = null;
+  selectedCoverIndex = -1;
+  $('coverGrid').innerHTML = '';
+  $('coverGrid').classList.add('hidden');
+  $('coverActions').classList.add('hidden');
+  $('coverLoading').classList.add('hidden');
+  $('genCoverBtn').disabled = false;
+  $('genCoverBtn').textContent = '🎲 封面不好看？自动生成 10 张';
+}
+
 $('editMetaBtn').onclick = () => {
   if (!currentSeries) return;
   $('editTitle').value = currentSeries.name;
   $('editPlot').value = currentSeries.plot || '';
   showMsg('editMsg', '');
+  resetCoverCandidates();
   $('editModal').classList.remove('hidden');
 };
 $('cancelEditBtn').onclick = () => $('editModal').classList.add('hidden');
+
+async function generateCovers() {
+  if (!currentSeries) return;
+  showMsg('editMsg', '');
+  $('coverLoading').classList.remove('hidden');
+  $('coverGrid').classList.add('hidden');
+  $('coverActions').classList.add('hidden');
+  $('genCoverBtn').disabled = true;
+  $('regenCoverBtn').disabled = true;
+  try {
+    const r = await api('/api/series/cover/suggest', {
+      method: 'POST',
+      body: {
+        categoryId: currentSeries.categoryId,
+        metaPath: currentSeries.metaPath,
+        folderName: currentSeries.folderName,
+        seed: Date.now() % 2147483647
+      }
+    });
+    coverCandidates = r;
+    const grid = $('coverGrid');
+    grid.innerHTML = '';
+    r.covers.forEach((url, idx) => {
+      const cell = document.createElement('div');
+      cell.className = 'cover-item';
+      cell.title = '候选 ' + (idx + 1);
+      cell.innerHTML = `<img src="${url}" alt="候选 ${idx + 1}" loading="lazy">`;
+      cell.onclick = () => {
+        selectedCoverIndex = idx;
+        grid.querySelectorAll('.cover-item').forEach((el, i) => el.classList.toggle('selected', i === idx));
+      };
+      grid.appendChild(cell);
+    });
+    selectedCoverIndex = 0;
+    grid.firstElementChild?.classList.add('selected');
+    grid.classList.remove('hidden');
+    $('coverActions').classList.remove('hidden');
+    $('genCoverBtn').textContent = '🎲 重新生成候选封面';
+  } catch (err) {
+    showMsg('editMsg', err.message, true);
+  } finally {
+    $('coverLoading').classList.add('hidden');
+    $('genCoverBtn').disabled = false;
+    $('regenCoverBtn').disabled = false;
+  }
+}
+$('genCoverBtn').onclick = generateCovers;
+$('regenCoverBtn').onclick = generateCovers;
+
+$('applyCoverBtn').onclick = async () => {
+  if (!currentSeries || !coverCandidates || selectedCoverIndex < 0) return;
+  showMsg('editMsg', '');
+  $('applyCoverBtn').disabled = true;
+  try {
+    const r = await api('/api/series/cover/apply', {
+      method: 'POST',
+      body: {
+        categoryId: currentSeries.categoryId,
+        metaPath: currentSeries.metaPath,
+        folderName: currentSeries.folderName,
+        batch: coverCandidates.batch,
+        index: selectedCoverIndex
+      }
+    });
+    currentSeries.picUrl = r.picUrl;
+    $('detailPic').src = r.picUrl;
+    $('detailPic').classList.remove('hidden');
+    $('detailPosterEmpty').classList.add('hidden');
+    showMsg('editMsg', r.message);
+    toast(r.message || '封面已更新');
+    resetCoverCandidates();
+    if (currentCategory) await loadSeries();
+  } catch (err) {
+    showMsg('editMsg', err.message, true);
+  } finally {
+    $('applyCoverBtn').disabled = false;
+  }
+};
+
 $('saveMetaBtn').onclick = async () => {
   showMsg('editMsg', '');
   try {

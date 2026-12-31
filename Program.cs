@@ -19,8 +19,10 @@ builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
 
 var store = new Store(builder.Configuration);
 var library = new LibraryService(store);
+var covers = new CoverService(store);
 builder.Services.AddSingleton(store);
 builder.Services.AddSingleton(library);
+builder.Services.AddSingleton(covers);
 
 var app = builder.Build();
 
@@ -266,8 +268,11 @@ app.MapGet("/api/library", (HttpContext ctx) =>
     if (CurrentUser(ctx) == null) return Results.Unauthorized();
     var baseUrl = $"{ctx.Request.Scheme}://{ctx.Request.Host}";
     var category = ctx.Request.Query["category"].ToString();
+    var q = ctx.Request.Query["q"].ToString();
     var series = library.Scan(baseUrl, ExtractToken(ctx),
         string.IsNullOrEmpty(category) ? null : category);
+    if (!string.IsNullOrWhiteSpace(q))
+        series = series.Where(s => Pinyin.Matches(s.Name, q)).ToList();
     return Results.Ok(series);
 });
 
@@ -284,6 +289,64 @@ api.MapPut("/series/meta", (MetaReq req, HttpContext ctx) =>
         ? LibraryService.WriteNfo(target, title, req.Plot ?? "")
         : LibraryService.WriteMovieNfo(target, title, req.Plot ?? "");
     return Results.Ok(new { message = "已保存到 " + Path.GetFileName(path), title, plot = req.Plot ?? "" });
+});
+
+// ---- 自动封面：从视频随机抽 10 张候选，支持再次生成（仅管理员） ----
+api.MapPost("/series/cover/suggest", async (CoverSuggestReq req, HttpContext ctx) =>
+{
+    if (!CheckAdmin(ctx, out _)) return Results.Json(new { error = "需要管理员权限" }, statusCode: 403);
+    if (string.IsNullOrWhiteSpace(req.CategoryId))
+        return Results.Json(new { error = "缺少分类 ID" }, statusCode: 400);
+    var (video, _, _) = library.ResolveCoverEntry(req.CategoryId!, req.MetaPath, req.FolderName);
+    if (video == null) return Results.Json(new { error = "找不到该剧集或视频文件" }, statusCode: 404);
+    try
+    {
+        var result = await Task.Run(() => covers.Generate(video, 10, req.Seed));
+        var token = Uri.EscapeDataString(ExtractToken(ctx) ?? "");
+        return Results.Ok(new
+        {
+            ok = true,
+            batch = result.Batch,
+            covers = result.Files.Select(f => $"/api/cover/{result.Batch}/{f}?token={token}").ToList(),
+            times = result.Times,
+            video = Path.GetFileName(video)
+        });
+    }
+    catch (Exception ex)
+    {
+        return Results.Json(new { error = ex.Message }, statusCode: 500);
+    }
+});
+
+api.MapPost("/series/cover/apply", async (CoverApplyReq req, HttpContext ctx) =>
+{
+    if (!CheckAdmin(ctx, out _)) return Results.Json(new { error = "需要管理员权限" }, statusCode: 403);
+    if (string.IsNullOrWhiteSpace(req.CategoryId) || string.IsNullOrWhiteSpace(req.Batch))
+        return Results.Json(new { error = "参数不完整" }, statusCode: 400);
+    var (video, cover, coverRel) = library.ResolveCoverEntry(req.CategoryId!, req.MetaPath, req.FolderName);
+    if (video == null || cover == null || coverRel == null)
+        return Results.Json(new { error = "找不到该剧集或视频文件" }, statusCode: 404);
+    if (covers.CachePath(req.Batch!, "times.json") == null)
+        return Results.Json(new { error = "候选封面已过期，请重新生成" }, statusCode: 400);
+    try
+    {
+        await Task.Run(() => covers.Apply(req.Batch!, req.Index, video, cover));
+        var baseUrl = $"{ctx.Request.Scheme}://{ctx.Request.Host}";
+        var token = Uri.EscapeDataString(ExtractToken(ctx) ?? "");
+        var picUrl = $"{baseUrl}/media/{Uri.EscapeDataString(req.CategoryId!)}/{LibraryService.EncodeRelative(coverRel)}?token={token}&v={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}";
+        return Results.Ok(new { ok = true, message = "已应用为封面：" + Path.GetFileName(cover), picUrl });
+    }
+    catch (Exception ex)
+    {
+        return Results.Json(new { error = ex.Message }, statusCode: 500);
+    }
+});
+
+app.MapGet("/api/cover/{batch}/{file}", (string batch, string file, HttpContext ctx) =>
+{
+    if (CurrentUser(ctx) == null) return Results.Unauthorized();
+    var full = covers.CachePath(batch, file);
+    return full == null ? Results.NotFound() : Results.File(full, "image/jpeg");
 });
 
 // ---- 播放历史（按用户隔离） ----
@@ -420,6 +483,7 @@ Console.WriteLine($" 局域网访问: http://{ip}:{port}  (电视/手机/其他�
 if (discoverPort > 0)
     Console.WriteLine($" 自动发现:   UDP {discoverPort}  (Android TV 客户端免输地址)");
 Console.WriteLine($" 数据目录:   {Path.GetDirectoryName(store.UsersPath)}");
+Console.WriteLine($" 自动封面:   {(CoverService.Available ? "ffmpeg 就绪" : "未找到 ffmpeg（自动生成封面不可用）")}");
 Console.WriteLine(" 默认管理员账号密码见同目录 appsettings.json（首次启动生效）");
 Console.WriteLine(" 按 Ctrl+C 停止服务");
 Console.WriteLine("====================================================");
@@ -432,6 +496,8 @@ public sealed record ChangePwdReq(string? OldPassword, string? NewPassword);
 public sealed record ConfigReq(List<LibraryCategory>? Categories, string? RangeMode, string? MediaRoot);
 public sealed record CreateUserReq(string? Username, string? Password, bool IsAdmin);
 public sealed record MetaReq(string? CategoryId, string? FolderName, string? MetaPath, string? Title, string? Plot);
+public sealed record CoverSuggestReq(string? CategoryId, string? FolderName, string? MetaPath, int? Seed);
+public sealed record CoverApplyReq(string? CategoryId, string? FolderName, string? MetaPath, string? Batch, int Index);
 public sealed record ProgressReq(string? CategoryId, string? SeriesId, string? SeriesName,
     string? EpisodeLabel, double Position, double Duration);
 

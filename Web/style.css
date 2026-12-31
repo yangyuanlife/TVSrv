@@ -200,9 +200,24 @@ textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37,99,
 .dir-item .dir-ico { font-size: 15px; }
 .dir-empty { padding: 28px; text-align: center; color: var(--muted); font-size: 13px; }
 
+/* 自动封面候选 */
+#editModal .modal-card { max-width: 720px; }
+#editModal .btn.ghost { background: #fff; border-color: var(--line); color: var(--text); }
+#editModal .btn.ghost:hover { background: #f3f4f6; }
+#editModal .btn:disabled { opacity: .55; cursor: not-allowed; }
+.cover-section { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.cover-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-weight: 600; font-size: 14px; }
+.cover-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 12px; max-height: 260px; overflow-y: auto; }
+.cover-item { border: 2px solid transparent; border-radius: 6px; overflow: hidden; cursor: pointer; background: #111; aspect-ratio: 16 / 9; }
+.cover-item:hover { border-color: #93c5fd; }
+.cover-item.selected { border-color: var(--primary); box-shadow: 0 0 0 2px rgba(37,99,235,.25); }
+.cover-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cover-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 10px; }
+
 @media (max-width: 860px) {
   .detail-layout { grid-template-columns: 1fr; }
   .detail-hero { flex-direction: column; padding: 18px; gap: 16px; }
   .detail-poster { width: 140px; height: 190px; }
   .detail-info h1 { font-size: 26px; }
+  .cover-grid { grid-template-columns: repeat(3, 1fr); }
 }

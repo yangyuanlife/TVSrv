@@ -42,6 +42,8 @@ public sealed class SeriesInfo
     public string Kind { get; set; } = "series";
     /// <summary>相对分类根目录的路径（剧集为目录名，视频为含文件名的相对路径），用于编辑 NFO</summary>
     public string MetaPath { get; set; } = "";
+    /// <summary>剧名拼音首字母（如「西游记」→ xyj），供 Web 端即时搜索</summary>
+    public string Initials { get; set; } = "";
     public List<EpisodeEntry> Episodes { get; set; } = new();
 }
 
@@ -186,6 +188,46 @@ public sealed class LibraryService
         if (File.Exists(full) && VideoExt.Contains(Path.GetExtension(full).ToLowerInvariant()))
             return Path.ChangeExtension(full, ".nfo");
         return Directory.Exists(full) ? full : null;
+    }
+
+    /// <summary>解析自动封面目标：返回（用于抽帧的视频，最终封面绝对路径，封面相对分类根路径）。</summary>
+    public (string? VideoPath, string? CoverPath, string? CoverRel) ResolveCoverEntry(
+        string categoryId, string? metaPath, string? folderName)
+    {
+        var cat = _store.GetConfig().Categories.FirstOrDefault(c => c.Id == categoryId);
+        if (cat == null || !Directory.Exists(cat.Path)) return (null, null, null);
+        var root = Path.GetFullPath(cat.Path);
+        var rel = (metaPath ?? folderName ?? "").Trim().Replace('\\', '/').Trim('/');
+        if (rel.Length == 0 || rel.Split('/').Any(p => p == ".." || p == "." || p.Contains(':')))
+            return (null, null, null);
+        var full = Path.GetFullPath(Path.Combine(root, rel));
+        var prefix = root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var cmp = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        if (!full.StartsWith(prefix, cmp)) return (null, null, null);
+
+        string video;
+        string cover;
+        string coverRel;
+        if (File.Exists(full) && IsVideo(full))
+        {
+            video = full;
+            // 统一写同名 .jpg：扫描优先级最高，兼容旧 -poster/-cover 封面（旧文件保留不冲突）
+            cover = Path.Combine(Path.GetDirectoryName(full)!, Path.GetFileNameWithoutExtension(full) + ".jpg");
+            coverRel = Path.GetRelativePath(root, cover).Replace('\\', '/');
+        }
+        else if (Directory.Exists(full))
+        {
+            video = SafeFiles(full).Where(IsVideo)
+                .OrderBy(f => f, StringComparer.CurrentCulture).FirstOrDefault() ?? "";
+            if (video.Length == 0) return (null, null, null);
+            cover = Path.Combine(full, "folder.jpg");
+            coverRel = Path.GetFileName(full) + "/folder.jpg";
+        }
+        else return (null, null, null);
+
+        var coverFull = Path.GetFullPath(cover);
+        if (!coverFull.StartsWith(prefix, cmp)) return (null, null, null);
+        return (video, coverFull, coverRel);
     }
 
     private static bool IsVideo(string path) => VideoExt.Contains(Path.GetExtension(path).ToLowerInvariant());
@@ -525,10 +567,12 @@ public sealed class LibraryService
                     }
                 }
 
+                var displayName = string.IsNullOrWhiteSpace(nfo.title) ? seriesName : nfo.title!;
                 result.Add(new SeriesInfo
                 {
                     Id = StableId(cat.Id + "/" + seriesName),
-                    Name = string.IsNullOrWhiteSpace(nfo.title) ? seriesName : nfo.title!,
+                    Name = displayName,
+                    Initials = Pinyin.Initials(displayName),
                     FolderName = seriesName,
                     Plot = nfo.plot ?? "",
                     Year = nfo.year ?? "",
@@ -578,10 +622,12 @@ public sealed class LibraryService
             try { updated = new DateTimeOffset(File.GetLastWriteTimeUtc(full)).ToUnixTimeMilliseconds(); }
             catch { updated = 0; }
 
+            var displayName = string.IsNullOrWhiteSpace(nfo.title) ? baseName : nfo.title!;
             result.Add(new SeriesInfo
             {
                 Id = StableId(cat.Id + "/" + rel),
-                Name = string.IsNullOrWhiteSpace(nfo.title) ? baseName : nfo.title!,
+                Name = displayName,
+                Initials = Pinyin.Initials(displayName),
                 FolderName = relDir,
                 Plot = nfo.plot ?? "",
                 Year = nfo.year ?? "",
@@ -615,7 +661,7 @@ public sealed class LibraryService
         if (typeId.HasValue && typeId.Value > 0)
             items = items.Where(s => TypeIdOf(s.CategoryId) == typeId.Value);
         if (!string.IsNullOrWhiteSpace(keyword))
-            items = items.Where(s => s.Name.Contains(keyword, StringComparison.OrdinalIgnoreCase));
+            items = items.Where(s => Pinyin.Matches(s.Name, keyword));
         if (!string.IsNullOrWhiteSpace(ids))
         {
             var set = new HashSet<string>(ids.Split(',', StringSplitOptions.RemoveEmptyEntries));
