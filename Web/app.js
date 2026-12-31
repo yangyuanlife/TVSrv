@@ -9,18 +9,21 @@ let currentEpisode = null;
 let lastReport = 0;
 let pendingSeek = null;
 let ratings = {};
-let coverLayout = localStorage.getItem('tvl_cover_layout') === 'wide' ? 'wide' : 'portrait';
+const savedLayout = localStorage.getItem('tvl_cover_layout');
+let coverLayout = ['wide', 'square'].includes(savedLayout) ? savedLayout : 'portrait';
 let sortMode = localStorage.getItem('tvl_sort_mode') || 'default';
 const scrollMemory = {};
 
 const $ = id => document.getElementById(id);
 
 function applyLayout() {
-  const wide = coverLayout === 'wide';
-  $('layoutPortraitBtn').classList.toggle('active', !wide);
-  $('layoutWideBtn').classList.toggle('active', wide);
-  $('seriesGrid').classList.toggle('layout-wide', wide);
-  $('tab-detail').classList.toggle('layout-wide', wide);
+  $('layoutPortraitBtn').classList.toggle('active', coverLayout === 'portrait');
+  $('layoutWideBtn').classList.toggle('active', coverLayout === 'wide');
+  $('layoutSquareBtn').classList.toggle('active', coverLayout === 'square');
+  $('seriesGrid').classList.toggle('layout-wide', coverLayout === 'wide');
+  $('seriesGrid').classList.toggle('layout-square', coverLayout === 'square');
+  $('tab-detail').classList.toggle('layout-wide', coverLayout === 'wide');
+  $('tab-detail').classList.toggle('layout-square', coverLayout === 'square');
 }
 
 function oneLine(text) {
@@ -173,18 +176,15 @@ $('sortSelect').onchange = () => {
   localStorage.setItem('tvl_sort_mode', sortMode);
   renderGrid();
 };
-$('layoutPortraitBtn').onclick = () => {
-  coverLayout = 'portrait';
-  localStorage.setItem('tvl_cover_layout', coverLayout);
+function setCoverLayout(mode) {
+  coverLayout = mode;
+  localStorage.setItem('tvl_cover_layout', mode);
   applyLayout();
   renderGrid();
-};
-$('layoutWideBtn').onclick = () => {
-  coverLayout = 'wide';
-  localStorage.setItem('tvl_cover_layout', coverLayout);
-  applyLayout();
-  renderGrid();
-};
+}
+$('layoutPortraitBtn').onclick = () => setCoverLayout('portrait');
+$('layoutWideBtn').onclick = () => setCoverLayout('wide');
+$('layoutSquareBtn').onclick = () => setCoverLayout('square');
 
 // ---- 播放历史 ----
 async function loadHistory() {
@@ -325,11 +325,13 @@ function renderGrid() {
   $('emptyTip').classList.toggle('hidden', list.length > 0);
   const grid = $('seriesGrid');
   const wide = coverLayout === 'wide';
+  const square = coverLayout === 'square';
   grid.classList.toggle('layout-wide', wide);
+  grid.classList.toggle('layout-square', square);
   grid.innerHTML = '';
   for (const s of list) {
     const card = document.createElement('div');
-    card.className = 'card' + (wide ? ' wide' : '');
+    card.className = 'card' + (wide ? ' wide' : square ? ' square' : '');
     const poster = s.picUrl ? `<img src="${s.picUrl}" alt="" onerror="this.style.display='none'">` : '🎬';
     const meta = wide
       ? `<div class="meta"><div class="title-row"><div class="title"></div><div class="sub"></div></div><div class="plot"></div></div>`
