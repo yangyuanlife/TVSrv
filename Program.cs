@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Mvc;
 using TVSrv;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -20,9 +21,11 @@ builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
 var store = new Store(builder.Configuration);
 var library = new LibraryService(store);
 var covers = new CoverService(store);
+var deletes = new DeleteService(store);
 builder.Services.AddSingleton(store);
 builder.Services.AddSingleton(library);
 builder.Services.AddSingleton(covers);
+builder.Services.AddSingleton(deletes);
 
 var app = builder.Build();
 
@@ -372,6 +375,83 @@ app.MapGet("/api/cover/{batch}/{file}", (string batch, string file, HttpContext 
     return full == null ? Results.NotFound() : Results.File(full, "image/jpeg");
 });
 
+// ---- 物理删除：整部剧集 / 单个选集（仅管理员） ----
+api.MapPost("/series/delete/preview", (DeleteSeriesReq req, HttpContext ctx) =>
+{
+    if (!CheckAdmin(ctx, out _)) return Results.Json(new { error = "需要管理员权限" }, statusCode: 403);
+    if (string.IsNullOrWhiteSpace(req.CategoryId))
+        return Results.Json(new { error = "缺少分类 ID" }, statusCode: 400);
+    var info = deletes.PreviewSeries(req.CategoryId!, req.MetaPath, req.FolderName);
+    return info == null
+        ? Results.Json(new { error = "找不到该视频或剧集目录" }, statusCode: 404)
+        : Results.Ok(new
+        {
+            ok = true, name = info.Name, isDirectory = info.IsDirectory,
+            fileCount = info.FileCount, totalBytes = info.TotalBytes,
+            files = info.Files, seriesId = info.SeriesId
+        });
+});
+
+api.MapDelete("/series", ([FromBody] DeleteSeriesReq req, HttpContext ctx) =>
+{
+    if (!CheckAdmin(ctx, out _)) return Results.Json(new { error = "需要管理员权限" }, statusCode: 403);
+    if (string.IsNullOrWhiteSpace(req.CategoryId))
+        return Results.Json(new { error = "缺少分类 ID" }, statusCode: 400);
+    try
+    {
+        var info = deletes.DeleteSeries(req.CategoryId!, req.MetaPath, req.FolderName);
+        if (info == null) return Results.Json(new { error = "找不到该视频或剧集目录" }, statusCode: 404);
+        store.PruneHistory(info.SeriesId);
+        return Results.Ok(new
+        {
+            ok = true, seriesId = info.SeriesId,
+            message = $"已永久删除「{info.Name}」，共 {info.FileCount} 个物理文件"
+        });
+    }
+    catch (Exception ex)
+    {
+        return Results.Json(new { error = "删除失败：" + ex.Message }, statusCode: 500);
+    }
+});
+
+api.MapPost("/episode/delete/preview", (DeleteEpisodeReq req, HttpContext ctx) =>
+{
+    if (!CheckAdmin(ctx, out _)) return Results.Json(new { error = "需要管理员权限" }, statusCode: 403);
+    if (string.IsNullOrWhiteSpace(req.CategoryId))
+        return Results.Json(new { error = "缺少分类 ID" }, statusCode: 400);
+    var info = deletes.PreviewEpisode(req.CategoryId!, req.MetaPath, req.FolderName, req.EpisodeFile);
+    return info == null
+        ? Results.Json(new { error = "找不到该选集文件" }, statusCode: 404)
+        : Results.Ok(new
+        {
+            ok = true, name = info.Name, isDirectory = info.IsDirectory,
+            fileCount = info.FileCount, totalBytes = info.TotalBytes,
+            files = info.Files, seriesId = info.SeriesId
+        });
+});
+
+api.MapDelete("/episode", ([FromBody] DeleteEpisodeReq req, HttpContext ctx) =>
+{
+    if (!CheckAdmin(ctx, out _)) return Results.Json(new { error = "需要管理员权限" }, statusCode: 403);
+    if (string.IsNullOrWhiteSpace(req.CategoryId))
+        return Results.Json(new { error = "缺少分类 ID" }, statusCode: 400);
+    try
+    {
+        var info = deletes.DeleteEpisode(req.CategoryId!, req.MetaPath, req.FolderName, req.EpisodeFile);
+        if (info == null) return Results.Json(new { error = "找不到该选集文件" }, statusCode: 404);
+        store.PruneHistory(info.SeriesId, req.EpisodeLabel);
+        return Results.Ok(new
+        {
+            ok = true, seriesId = info.SeriesId, episodeFile = req.EpisodeFile,
+            message = $"已永久删除选集「{info.Name}」（含同名封面/字幕）"
+        });
+    }
+    catch (Exception ex)
+    {
+        return Results.Json(new { error = "删除失败：" + ex.Message }, statusCode: 500);
+    }
+});
+
 // ---- 播放历史（按用户隔离） ----
 api.MapGet("/history", (HttpContext ctx) =>
 {
@@ -520,6 +600,8 @@ public sealed record ConfigReq(List<LibraryCategory>? Categories, string? RangeM
 public sealed record CreateUserReq(string? Username, string? Password, bool IsAdmin);
 public sealed record MetaReq(string? CategoryId, string? FolderName, string? MetaPath, string? Title, string? Plot);
 public sealed record CoverSuggestReq(string? CategoryId, string? FolderName, string? MetaPath, int? Seed);
+public sealed record DeleteSeriesReq(string? CategoryId, string? FolderName, string? MetaPath);
+public sealed record DeleteEpisodeReq(string? CategoryId, string? FolderName, string? MetaPath, string? EpisodeFile, string? EpisodeLabel);
 public sealed record CoverPreviewReq(string? CategoryId, string? FolderName, string? MetaPath, string? Batch, int Index);
 public sealed record CoverApplyReq(string? CategoryId, string? FolderName, string? MetaPath, string? Batch, int Index);
 public sealed record ProgressReq(string? CategoryId, string? SeriesId, string? SeriesName,

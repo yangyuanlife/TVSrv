@@ -239,6 +239,24 @@ public sealed class Store
         }
     }
 
+    /// <summary>删除剧集或选集后，清理所有用户对应的播放历史（key 为 seriesId|episodeLabel）。</summary>
+    public void PruneHistory(string seriesId, string? episodeLabel = null)
+    {
+        lock (_lock)
+        {
+            var changed = false;
+            foreach (var map in _history.Values)
+            {
+                var keys = map.Where(kv =>
+                    kv.Key.StartsWith(seriesId + "|", StringComparison.Ordinal) &&
+                    (episodeLabel == null || kv.Value.EpisodeLabel == episodeLabel))
+                    .Select(kv => kv.Key).ToList();
+                foreach (var k in keys) { map.Remove(k); changed = true; }
+            }
+            if (changed) SaveHistoryLocked();
+        }
+    }
+
     public byte[] Secret => _secret;
 
     public ServerConfig GetConfig()

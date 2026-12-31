@@ -87,6 +87,7 @@
                   <button id="playMainBtn" class="btn play-now">▶ 立即观看</button>
                   <button id="resumeBtn" class="btn dark-ghost hidden">继续观看</button>
                   <button id="editMetaBtn" class="btn dark-ghost admin-only">✎ 编辑名称/简介</button>
+                  <button id="deleteSeriesBtn" class="btn danger-ghost admin-only">🗑 删除整部剧集</button>
                 </div>
               </div>
             </div>
@@ -237,6 +238,21 @@
       <div class="modal-actions">
         <button id="cancelDirBtn" type="button" class="btn ghost">取消</button>
         <button id="chooseDirBtn" type="button" class="btn primary">选择此目录</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 物理删除确认 -->
+  <div id="deleteModal" class="modal hidden">
+    <div class="modal-card delete-modal-card">
+      <h3 id="deleteTitle">确认删除</h3>
+      <p id="deleteWarn" class="delete-warn">此操作会永久删除服务器磁盘上的物理文件，无法恢复！</p>
+      <div id="deleteSummary" class="delete-summary"></div>
+      <div id="deleteFiles" class="delete-files"></div>
+      <div id="deleteMsg" class="msg"></div>
+      <div class="modal-actions">
+        <button id="cancelDeleteBtn" type="button" class="btn ghost">取消</button>
+        <button id="confirmDeleteBtn" type="button" class="btn danger">永久删除</button>
       </div>
     </div>
   </div>

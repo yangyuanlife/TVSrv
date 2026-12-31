@@ -45,6 +45,14 @@ function fmtTime(sec) {
   return m + ':' + String(s).padStart(2, '0');
 }
 
+function fmtBytes(bytes) {
+  bytes = Math.max(0, Number(bytes) || 0);
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+  if (bytes < 1024 * 1024 * 1024) return (bytes / 1024 / 1024).toFixed(1) + ' MB';
+  return (bytes / 1024 / 1024 / 1024).toFixed(2) + ' GB';
+}
+
 function logout() {
   token = ''; me = null; currentCategory = null; currentSeries = null;
   localStorage.removeItem('tvl_token');
@@ -271,18 +279,7 @@ function openDetail(s, autoPlayLabel = null) {
     ? (s.episodes.find(e => e.label === last.episodeLabel) || s.episodes[0])
     : s.episodes[0]);
 
-  $('episodeTotal').textContent = `全部 ${s.episodeCount} 集`;
-  const box = $('episodeList');
-  box.innerHTML = '';
-  for (const ep of s.episodes) {
-    const btn = document.createElement('button');
-    btn.className = 'ep' + (ep.isRange ? ' range' : '');
-    btn.dataset.label = ep.label;
-    btn.textContent = ep.label;
-    btn.onclick = () => playEpisode(ep);
-    box.appendChild(btn);
-  }
-  updateEpisodeBadges();
+  renderEpisodes();
 
   // 相关推荐（同分类其他剧）
   const related = series.filter(x => x.id !== s.id).slice(0, 8);
@@ -303,6 +300,35 @@ function openDetail(s, autoPlayLabel = null) {
     const ep = s.episodes.find(e => e.label === autoPlayLabel);
     if (ep) playEpisode(ep);
   }
+}
+
+function renderEpisodes() {
+  if (!currentSeries) return;
+  $('episodeTotal').textContent = `全部 ${currentSeries.episodeCount} 集`;
+  const box = $('episodeList');
+  box.innerHTML = '';
+  for (const ep of currentSeries.episodes) {
+    const row = document.createElement('div');
+    row.className = 'ep-row';
+    const btn = document.createElement('button');
+    btn.className = 'ep' + (ep.isRange ? ' range' : '');
+    btn.dataset.label = ep.label;
+    btn.textContent = ep.label;
+    btn.title = ep.fileName;
+    btn.onclick = () => playEpisode(ep);
+    row.appendChild(btn);
+    if (me?.isAdmin) {
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'ep-del';
+      del.textContent = '🗑';
+      del.title = '删除选集 ' + ep.fileName;
+      del.onclick = e => { e.stopPropagation(); confirmDelete('episode', ep); };
+      row.appendChild(del);
+    }
+    box.appendChild(row);
+  }
+  updateEpisodeBadges();
 }
 
 function updateEpisodeBadges() {
@@ -372,6 +398,98 @@ $('player').addEventListener('ended', () => {
     updateEpisodeBadges();
   }
 });
+
+// ---- 物理删除（仅管理员，先预览再确认） ----
+let pendingDelete = null;
+
+function closeDeleteModal() {
+  $('deleteModal').classList.add('hidden');
+  pendingDelete = null;
+  showMsg('deleteMsg', '');
+}
+
+async function confirmDelete(kind, ep = null) {
+  if (!currentSeries || !me?.isAdmin) return;
+  const isEp = kind === 'episode';
+  const base = {
+    categoryId: currentSeries.categoryId,
+    metaPath: currentSeries.metaPath,
+    folderName: currentSeries.folderName
+  };
+  const body = isEp ? Object.assign({}, base, { episodeFile: ep.fileName, episodeLabel: ep.label }) : base;
+  showMsg('deleteMsg', '');
+  $('confirmDeleteBtn').disabled = true;
+  try {
+    const info = await api(isEp ? '/api/episode/delete/preview' : '/api/series/delete/preview',
+      { method: 'POST', body });
+    pendingDelete = { url: isEp ? '/api/episode' : '/api/series', body };
+    $('deleteTitle').textContent = isEp ? '确认删除选集' : '确认删除整部剧集';
+    $('deleteWarn').textContent = '此操作会永久删除服务器磁盘上的物理文件，无法恢复！';
+    $('deleteSummary').textContent = `${info.name} · ${info.fileCount} 个文件 · ${fmtBytes(info.totalBytes)}`;
+    const list = $('deleteFiles');
+    list.innerHTML = '';
+    (info.files || []).forEach(f => {
+      const row = document.createElement('div');
+      row.textContent = '• ' + f;
+      list.appendChild(row);
+    });
+    if (info.fileCount > (info.files || []).length) {
+      const row = document.createElement('div');
+      row.textContent = `… 另有 ${info.fileCount - info.files.length} 个文件`;
+      list.appendChild(row);
+    }
+    $('deleteModal').classList.remove('hidden');
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    $('confirmDeleteBtn').disabled = false;
+  }
+}
+
+$('deleteSeriesBtn').onclick = () => confirmDelete('series');
+$('cancelDeleteBtn').onclick = closeDeleteModal;
+$('confirmDeleteBtn').onclick = async () => {
+  if (!pendingDelete) return;
+  const { url, body } = pendingDelete;
+  const isEp = url === '/api/episode';
+  $('confirmDeleteBtn').disabled = true;
+  showMsg('deleteMsg', '');
+  try {
+    const r = await api(url, { method: 'DELETE', body });
+    const seriesId = currentSeries?.id;
+    if (isEp) {
+      history = history.filter(h => !(h.seriesId === seriesId && h.episodeLabel === body.episodeLabel));
+      if (currentEpisode?.fileName === body.episodeFile) {
+        $('player').pause();
+        $('player').removeAttribute('src');
+        $('playerWrap').classList.add('hidden');
+        currentEpisode = null;
+      }
+      closeDeleteModal();
+      toast(r.message || '选集已删除');
+      await loadSeries();
+      const still = currentSeries ? series.find(x => x.id === currentSeries.id) : null;
+      if (still) { currentSeries = still; renderEpisodes(); }
+      else if (currentCategory) await openCategory(currentCategory);
+    } else {
+      $('player').pause();
+      $('player').removeAttribute('src');
+      $('playerWrap').classList.add('hidden');
+      currentEpisode = null;
+      history = history.filter(h => h.seriesId !== seriesId);
+      currentSeries = null;
+      closeDeleteModal();
+      toast(r.message || '已删除');
+      await loadCategories();
+      if (currentCategory) await openCategory(currentCategory);
+      else renderContinue();
+    }
+  } catch (err) {
+    showMsg('deleteMsg', err.message, true);
+  } finally {
+    $('confirmDeleteBtn').disabled = false;
+  }
+};
 
 // ---- 编辑名称、简介与自动封面 ----
 let coverCandidates = null;

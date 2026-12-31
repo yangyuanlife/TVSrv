@@ -341,7 +341,7 @@ public sealed class LibraryService
         };
     }
 
-    private static string StableId(string name)
+    public static string StableId(string name)
     {
         var hash = MD5.HashData(Encoding.UTF8.GetBytes(name));
         return Convert.ToHexString(hash)[..12].ToLowerInvariant();
