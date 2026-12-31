@@ -318,6 +318,29 @@ api.MapPost("/series/cover/suggest", async (CoverSuggestReq req, HttpContext ctx
     }
 });
 
+// 按候选放大查看：抽 1280px 高清预览图（与最终封面同规格），结果缓存在该批次目录
+api.MapPost("/series/cover/preview", async (CoverPreviewReq req, HttpContext ctx) =>
+{
+    if (!CheckAdmin(ctx, out _)) return Results.Json(new { error = "需要管理员权限" }, statusCode: 403);
+    if (string.IsNullOrWhiteSpace(req.CategoryId) || string.IsNullOrWhiteSpace(req.Batch))
+        return Results.Json(new { error = "参数不完整" }, statusCode: 400);
+    var (video, _, _) = library.ResolveCoverEntry(req.CategoryId!, req.MetaPath, req.FolderName);
+    if (video == null) return Results.Json(new { error = "找不到该剧集或视频文件" }, statusCode: 404);
+    if (covers.CachePath(req.Batch!, "times.json") == null)
+        return Results.Json(new { error = "候选封面已过期，请重新生成" }, statusCode: 400);
+    try
+    {
+        var file = await Task.Run(() => covers.Preview(req.Batch!, req.Index, video));
+        if (file == null) return Results.Json(new { error = "候选序号无效" }, statusCode: 400);
+        var token = Uri.EscapeDataString(ExtractToken(ctx) ?? "");
+        return Results.Ok(new { ok = true, url = $"/api/cover/{req.Batch}/{file}?token={token}" });
+    }
+    catch (Exception ex)
+    {
+        return Results.Json(new { error = ex.Message }, statusCode: 500);
+    }
+});
+
 api.MapPost("/series/cover/apply", async (CoverApplyReq req, HttpContext ctx) =>
 {
     if (!CheckAdmin(ctx, out _)) return Results.Json(new { error = "需要管理员权限" }, statusCode: 403);
@@ -497,6 +520,7 @@ public sealed record ConfigReq(List<LibraryCategory>? Categories, string? RangeM
 public sealed record CreateUserReq(string? Username, string? Password, bool IsAdmin);
 public sealed record MetaReq(string? CategoryId, string? FolderName, string? MetaPath, string? Title, string? Plot);
 public sealed record CoverSuggestReq(string? CategoryId, string? FolderName, string? MetaPath, int? Seed);
+public sealed record CoverPreviewReq(string? CategoryId, string? FolderName, string? MetaPath, string? Batch, int Index);
 public sealed record CoverApplyReq(string? CategoryId, string? FolderName, string? MetaPath, string? Batch, int Index);
 public sealed record ProgressReq(string? CategoryId, string? SeriesId, string? SeriesName,
     string? EpisodeLabel, double Position, double Duration);

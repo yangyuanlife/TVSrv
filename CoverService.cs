@@ -80,7 +80,7 @@ public sealed partial class CoverService
             try
             {
                 var outFile = Path.Combine(dir, (i + 1) + ".jpg");
-                ExtractFrame(ffmpeg, videoPath, times[i], outFile, 480, 25_000);
+                ExtractFrame(ffmpeg, videoPath, times[i], outFile, 960, 25_000);
             }
             finally { FfmpegSlots.Release(); }
         });
@@ -117,10 +117,39 @@ public sealed partial class CoverService
         File.Move(tmp, coverPath, overwrite: true);
     }
 
+    private static readonly object PreviewLock = new();
+
+    /// <summary>按候选时间点抽 1280px 高清预览图（与最终封面同规格），便于放大查看细节。</summary>
+    public string? Preview(string batch, int index, string videoPath)
+    {
+        lock (PreviewLock)
+        {
+            var timesPath = CachePath(batch, "times.json");
+            if (timesPath == null) return null;
+            var times = JsonSerializer.Deserialize<List<double>>(File.ReadAllText(timesPath)) ?? new();
+            if (index < 0 || index >= times.Count) return null;
+            var fileName = $"hd-{index + 1}.jpg";
+            if (CachePath(batch, fileName) != null) return fileName;
+
+            var ffmpeg = FfmpegPath ?? throw new InvalidOperationException("服务端未找到 ffmpeg");
+            var target = Path.Combine(Path.GetDirectoryName(timesPath)!, fileName);
+            var tmp = target + ".tmp.jpg";
+            FfmpegSlots.Wait();
+            try
+            {
+                if (!ExtractFrame(ffmpeg, videoPath, times[index], tmp, 1280, 30_000))
+                    throw new InvalidOperationException("高清预览提取失败");
+                File.Move(tmp, target, overwrite: true);
+            }
+            finally { FfmpegSlots.Release(); }
+            return fileName;
+        }
+    }
+
     public string? CachePath(string batch, string file)
     {
         if (!Regex.IsMatch(batch, "^[0-9a-f]{12}$") ||
-            !Regex.IsMatch(file, @"^(?:[1-9][0-9]*\.jpg|times\.json)$")) return null;
+            !Regex.IsMatch(file, @"^(?:[1-9][0-9]*\.jpg|hd-[1-9][0-9]*\.jpg|times\.json)$")) return null;
         var full = Path.GetFullPath(Path.Combine(_cacheDir, batch, file));
         var prefix = Path.GetFullPath(_cacheDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         return full.StartsWith(prefix, StringComparison.Ordinal) && File.Exists(full) ? full : null;

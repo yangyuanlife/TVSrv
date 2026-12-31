@@ -376,16 +376,34 @@ $('player').addEventListener('ended', () => {
 // ---- 编辑名称、简介与自动封面 ----
 let coverCandidates = null;
 let selectedCoverIndex = -1;
+let lightboxIndex = -1;
+let previewCache = {};
+let previewSeq = 0;
+
+function closeCoverLightbox() {
+  $('coverLightbox').classList.add('hidden');
+  $('coverLightbox').classList.remove('zoom1');
+  $('lbLoading').classList.add('hidden');
+  lightboxIndex = -1;
+  previewSeq++;
+}
 
 function resetCoverCandidates() {
+  closeCoverLightbox();
   coverCandidates = null;
   selectedCoverIndex = -1;
+  previewCache = {};
   $('coverGrid').innerHTML = '';
   $('coverGrid').classList.add('hidden');
   $('coverActions').classList.add('hidden');
   $('coverLoading').classList.add('hidden');
   $('genCoverBtn').disabled = false;
   $('genCoverBtn').textContent = '🎲 封面不好看？自动生成 10 张';
+}
+
+function selectCover(idx) {
+  selectedCoverIndex = idx;
+  $('coverGrid').querySelectorAll('.cover-item').forEach((el, i) => el.classList.toggle('selected', i === idx));
 }
 
 $('editMetaBtn').onclick = () => {
@@ -422,16 +440,23 @@ async function generateCovers() {
     r.covers.forEach((url, idx) => {
       const cell = document.createElement('div');
       cell.className = 'cover-item';
-      cell.title = '候选 ' + (idx + 1);
-      cell.innerHTML = `<img src="${url}" alt="候选 ${idx + 1}" loading="lazy">`;
-      cell.onclick = () => {
-        selectedCoverIndex = idx;
-        grid.querySelectorAll('.cover-item').forEach((el, i) => el.classList.toggle('selected', i === idx));
+      cell.title = '候选 ' + (idx + 1) + '（点 🔍 或双击放大）';
+      cell.innerHTML = `<img src="${url}" alt="候选 ${idx + 1}" loading="lazy">` +
+        `<button type="button" class="cover-zoom" title="放大查看">🔍</button>`;
+      cell.onclick = e => {
+        if (!e.target.closest('.cover-zoom')) selectCover(idx);
+      };
+      cell.querySelector('.cover-zoom').onclick = e => {
+        e.stopPropagation();
+        openCoverLightbox(idx);
+      };
+      cell.ondblclick = e => {
+        e.stopPropagation();
+        openCoverLightbox(idx);
       };
       grid.appendChild(cell);
     });
-    selectedCoverIndex = 0;
-    grid.firstElementChild?.classList.add('selected');
+    selectCover(0);
     grid.classList.remove('hidden');
     $('coverActions').classList.remove('hidden');
     $('genCoverBtn').textContent = '🎲 重新生成候选封面';
@@ -475,6 +500,75 @@ $('applyCoverBtn').onclick = async () => {
     $('applyCoverBtn').disabled = false;
   }
 };
+
+// ---- 候选封面放大预览 ----
+async function showLightboxImage(idx) {
+  if (!coverCandidates || !coverCandidates.covers.length) return;
+  const count = coverCandidates.covers.length;
+  idx = (idx + count) % count;
+  lightboxIndex = idx;
+  selectCover(idx);
+
+  const thumb = coverCandidates.covers[idx];
+  const t = coverCandidates.times?.[idx];
+  $('lbTitle').textContent = `候选 ${idx + 1} / ${count}` + (t != null ? ` · ${fmtTime(t)}` : '');
+  $('lbImg').src = thumb;
+  $('coverLightbox').classList.remove('zoom1');
+  $('lbZoomBtn').textContent = '🔍 1:1 原图';
+  $('lbStage').scrollTop = 0;
+  $('lbStage').scrollLeft = 0;
+
+  const key = coverCandidates.batch + ':' + idx;
+  if (previewCache[key]) { $('lbImg').src = previewCache[key]; return; }
+
+  const seq = ++previewSeq;
+  $('lbLoading').classList.remove('hidden');
+  try {
+    const r = await api('/api/series/cover/preview', {
+      method: 'POST',
+      body: {
+        categoryId: currentSeries.categoryId,
+        metaPath: currentSeries.metaPath,
+        folderName: currentSeries.folderName,
+        batch: coverCandidates.batch,
+        index: idx
+      }
+    });
+    previewCache[key] = r.url;
+    if (seq === previewSeq && lightboxIndex === idx && !$('coverLightbox').classList.contains('hidden'))
+      $('lbImg').src = r.url;
+  } catch (_) {
+    // 高清预览失败时继续显示 960px 缩略图，不打断查看
+  } finally {
+    if (seq === previewSeq) $('lbLoading').classList.add('hidden');
+  }
+}
+
+function openCoverLightbox(idx) {
+  if (!coverCandidates) return;
+  $('coverLightbox').classList.remove('hidden');
+  showLightboxImage(idx);
+}
+
+function toggleLightboxZoom() {
+  const lb = $('coverLightbox');
+  const on = lb.classList.toggle('zoom1');
+  $('lbZoomBtn').textContent = on ? '🖼 适应窗口' : '🔍 1:1 原图';
+}
+
+$('lbCloseBtn').onclick = closeCoverLightbox;
+$('lbPrevBtn').onclick = () => showLightboxImage(lightboxIndex - 1);
+$('lbNextBtn').onclick = () => showLightboxImage(lightboxIndex + 1);
+$('lbZoomBtn').onclick = toggleLightboxZoom;
+$('lbImg').onclick = toggleLightboxZoom;
+$('lbStage').onclick = e => { if (e.target === $('lbStage')) closeCoverLightbox(); };
+$('lbUseBtn').onclick = () => { closeCoverLightbox(); $('applyCoverBtn').click(); };
+document.addEventListener('keydown', e => {
+  if ($('coverLightbox').classList.contains('hidden')) return;
+  if (e.key === 'Escape') { e.preventDefault(); closeCoverLightbox(); }
+  else if (e.key === 'ArrowLeft') { e.preventDefault(); showLightboxImage(lightboxIndex - 1); }
+  else if (e.key === 'ArrowRight') { e.preventDefault(); showLightboxImage(lightboxIndex + 1); }
+});
 
 $('saveMetaBtn').onclick = async () => {
   showMsg('editMsg', '');

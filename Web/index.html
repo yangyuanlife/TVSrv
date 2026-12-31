@@ -203,7 +203,7 @@
       <textarea id="editPlot" rows="5" placeholder="输入剧情简介…"></textarea>
       <div class="cover-section">
         <div class="cover-head">
-          <span>剧集封面</span>
+          <span>剧集封面 <small class="muted">（点击选中，点 🔍 或双击放大）</small></span>
           <button id="genCoverBtn" type="button" class="btn ghost sm">🎲 封面不好看？自动生成 10 张</button>
         </div>
         <div id="coverLoading" class="muted small hidden">正在从视频抽取画面，请稍候…</div>
@@ -238,6 +238,26 @@
         <button id="cancelDirBtn" type="button" class="btn ghost">取消</button>
         <button id="chooseDirBtn" type="button" class="btn primary">选择此目录</button>
       </div>
+    </div>
+  </div>
+
+  <!-- 候选封面放大预览 -->
+  <div id="coverLightbox" class="lightbox hidden">
+    <div class="lightbox-bar">
+      <span id="lbTitle" class="lightbox-title"></span>
+      <div class="lightbox-tools">
+        <button id="lbZoomBtn" type="button" class="btn ghost sm">🔍 1:1 原图</button>
+        <button id="lbCloseBtn" type="button" class="btn ghost sm">✕ 关闭</button>
+      </div>
+    </div>
+    <div id="lbStage" class="lightbox-stage">
+      <button id="lbPrevBtn" type="button" class="lb-arrow left" title="上一张 (←)">‹</button>
+      <img id="lbImg" src="" alt="候选封面大图">
+      <button id="lbNextBtn" type="button" class="lb-arrow right" title="下一张 (→)">›</button>
+    </div>
+    <div class="lightbox-foot">
+      <span id="lbLoading" class="muted small hidden">正在生成高清预览…</span>
+      <button id="lbUseBtn" type="button" class="btn primary sm">✓ 选用这张封面</button>
     </div>
   </div>
 
