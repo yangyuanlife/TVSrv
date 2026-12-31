@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>TVSrv</AssemblyName>
+    <RootNamespace>TVSrv</RootNamespace>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
+  <!-- 前端页面作为嵌入式资源打包进单文件，避免发布后丢失 wwwroot -->
+  <ItemGroup>
+    <Content Remove="Web\**\*" />
+    <EmbeddedResource Include="Web\**\*" />
+    <!-- 发布产物与临时测试目录不参与编译/发布，避免层层嵌套复制 -->
+    <Content Remove="publish\**\*" />
+    <None Remove="publish\**\*" />
+    <Content Remove=".tmp-test\**\*" />
+    <None Remove=".tmp-test\**\*" />
+  </ItemGroup>
+
+</Project>
