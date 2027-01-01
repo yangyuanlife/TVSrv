@@ -41,6 +41,33 @@ public sealed class ProgressRecord
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }
 
+/// <summary>TV 兼容版转码记录：Key = 分类ID/分类内相对路径，与原始视频一一对应。</summary>
+public sealed class TranscodeItem
+{
+    public string Key { get; set; } = "";
+    public string CategoryId { get; set; } = "";
+    public string CategoryName { get; set; } = "";
+    public string RelativePath { get; set; } = "";
+    public string OutputRelativePath { get; set; } = "";
+    /// <summary>pending | queued | running | done | failed</summary>
+    public string Status { get; set; } = "pending";
+    public double Progress { get; set; }
+    public string Error { get; set; } = "";
+    public List<string> Reasons { get; set; } = new();
+    public string Codec { get; set; } = "";
+    public string PixFmt { get; set; } = "";
+    public string AudioCodec { get; set; } = "";
+    public double BitrateMbps { get; set; }
+    public int Width { get; set; }
+    public int Height { get; set; }
+    public double DurationSec { get; set; }
+    public long SourceBytes { get; set; }
+    public long OutputBytes { get; set; }
+    public long SourceMtime { get; set; }
+    public DateTime? UpdatedAt { get; set; }
+    public DateTime? FinishedAt { get; set; }
+}
+
 public sealed class Store
 {
     private static readonly JsonSerializerOptions JsonOpts = new()
@@ -56,12 +83,14 @@ public sealed class Store
     private byte[] _secret = Array.Empty<byte>();
     private Dictionary<string, Dictionary<string, ProgressRecord>> _history = new();
     private Dictionary<string, Dictionary<string, int>> _ratings = new();
+    private Dictionary<string, TranscodeItem> _transcodes = new(StringComparer.Ordinal);
 
     public string UsersPath => Path.Combine(_dataDir, "users.json");
     public string ConfigPath => Path.Combine(_dataDir, "config.json");
     public string SecretPath => Path.Combine(_dataDir, "secret.key");
     public string HistoryPath => Path.Combine(_dataDir, "history.json");
     public string RatingsPath => Path.Combine(_dataDir, "ratings.json");
+    public string TranscodesPath => Path.Combine(_dataDir, "transcodes.json");
     public string AdminPasswordPath => Path.Combine(_dataDir, "admin-password.txt");
 
     public Store(IConfiguration cfg, string? dataDirOverride = null)
@@ -134,6 +163,19 @@ public sealed class Store
                 catch (Exception ex)
                 {
                     Console.WriteLine($"[警告] 读取 ratings.json 失败: {ex.Message}");
+                }
+            }
+
+            if (File.Exists(TranscodesPath))
+            {
+                try
+                {
+                    _transcodes = JsonSerializer.Deserialize<Dictionary<string, TranscodeItem>>(
+                        File.ReadAllText(TranscodesPath, Encoding.UTF8), JsonOpts) ?? new();
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[警告] 读取 transcodes.json 失败: {ex.Message}");
                 }
             }
 
@@ -312,6 +354,26 @@ public sealed class Store
             foreach (var map in _ratings.Values)
                 changed |= map.Remove(seriesId);
             if (changed) SaveRatingsLocked();
+        }
+    }
+
+    // ---- TV 兼容版转码状态（管理员全局共享） ----
+    public Dictionary<string, TranscodeItem> LoadTranscodes()
+    {
+        lock (_lock)
+        {
+            return new Dictionary<string, TranscodeItem>(_transcodes, StringComparer.Ordinal);
+        }
+    }
+
+    public void SaveTranscodes(Dictionary<string, TranscodeItem> items)
+    {
+        lock (_lock)
+        {
+            _transcodes = new Dictionary<string, TranscodeItem>(items, StringComparer.Ordinal);
+            var tmp = TranscodesPath + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(_transcodes, JsonOpts), Encoding.UTF8);
+            File.Move(tmp, TranscodesPath, overwrite: true);
         }
     }
 

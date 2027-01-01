@@ -13,6 +13,9 @@ const savedLayout = localStorage.getItem('tvl_cover_layout');
 let coverLayout = ['wide', 'square'].includes(savedLayout) ? savedLayout : 'portrait';
 let sortMode = localStorage.getItem('tvl_sort_mode') || 'default';
 const scrollMemory = {};
+let tcState = null;
+let tcTimer = null;
+let tcSelected = new Set();
 
 const $ = id => document.getElementById(id);
 
@@ -109,6 +112,7 @@ function fmtBytes(bytes) {
 
 function logout() {
   token = ''; me = null; currentCategory = null; currentSeries = null;
+  clearInterval(tcTimer); tcTimer = null; tcState = null; tcSelected = new Set();
   Object.keys(scrollMemory).forEach(k => delete scrollMemory[k]);
   localStorage.removeItem('tvl_token');
   document.body.classList.remove('in-detail');
@@ -128,6 +132,7 @@ function switchTab(name, opts = {}) {
     if (name === 'config') loadConfig();
     if (name === 'users') loadUsers();
     if (name === 'tvbox') loadTvbox();
+    if (name === 'transcode') loadTranscodeState();
   }
   // 详情页每次进入回到顶部，其余页面恢复各自记忆的位置
   const key = name === 'library' && opts.reload !== false ? 'library:home' : name;
@@ -1031,6 +1036,173 @@ $('changePwdBtn').onclick = async () => {
     $('oldPass').value = ''; $('newPwd').value = ''; $('confirmPwd').value = '';
   } catch (err) { showMsg('pwdMsg', err.message, true); }
 };
+
+// ---- TV 兼容版转码管理 ----
+function tcEsc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function tcStatusLabel(st) {
+  return ({ pending: '待转化', queued: '排队中', running: '转化中', done: '已完成', failed: '失败' })[st] || st;
+}
+
+function tcSchedulePoll() {
+  clearInterval(tcTimer);
+  tcTimer = null;
+  const active = document.querySelector('#tab-transcode').classList.contains('active');
+  if (!active || !me || !me.isAdmin || !tcState) return;
+  if (tcState.running > 0 || tcState.queued > 0)
+    tcTimer = setInterval(() => loadTranscodeState(true), 2000);
+}
+
+async function loadTranscodeState(silent = false) {
+  if (!me || !me.isAdmin) return;
+  try {
+    tcState = await api('/api/transcode/state');
+    renderTranscode();
+    tcSchedulePoll();
+  } catch (err) {
+    if (!silent) showMsg('tcMsg', err.message, true);
+  }
+}
+
+function renderTranscode() {
+  const s = tcState;
+  if (!s) return;
+  $('tcSummary').textContent = s.ffmpeg
+    ? `待转化 ${s.pending} · 进行中 ${s.running + s.queued} · 已完成 ${s.done} · 失败 ${s.failed}（标准 ≤1080p / ≤${s.maxBitrateMbps} Mbps / H.264 8bit / AAC）`
+    : '未找到 ffmpeg，无法扫描或转码，请使用含 tools/ffmpeg 的最新发布包';
+
+  const run = (s.items || []).find(x => x.status === 'running');
+  if (run) {
+    $('tcCurrent').classList.remove('hidden');
+    $('tcCurrent').innerHTML = `<div class="tc-current-title"><span>正在转化：${tcEsc(run.categoryName)} / ${tcEsc(run.relativePath)}</span><span>${Math.round(run.progress || 0)}%</span></div><div class="tc-bar"><i style="width:${Math.min(100, Math.max(0, run.progress || 0))}%"></i></div>`;
+  } else $('tcCurrent').classList.add('hidden');
+
+  const filter = $('tcFilter').value;
+  const visible = (s.items || []).filter(x => {
+    if (filter === 'active') return x.status === 'running' || x.status === 'queued';
+    if (filter === 'all') return true;
+    return x.status === filter;
+  });
+  const selectable = visible.filter(x => x.status === 'pending' || x.status === 'failed').map(x => x.key);
+  tcSelected = new Set([...tcSelected].filter(k => selectable.includes(k)));
+  $('tcSelectAll').checked = selectable.length > 0 && tcSelected.size === selectable.length;
+  $('tcSelectedCount').textContent = tcSelected.size ? `已选 ${tcSelected.size} 个` : '';
+  $('tcBatchBtn').disabled = !s.ffmpeg || (s.pending + s.failed) === 0;
+  $('tcSelectedBtn').disabled = !tcSelected.size;
+
+  if (!visible.length) {
+    $('tcList').innerHTML = `<div class="tc-empty">${s.ffmpeg
+      ? (s.total ? '该筛选下暂无文件' : '还没有扫描结果，点「扫描全部分类」列出不兼容文件')
+      : '服务端缺少 ffmpeg 工具'}</div>`;
+    return;
+  }
+
+  $('tcList').innerHTML = visible.map(x => {
+    const canPick = x.status === 'pending' || x.status === 'failed';
+    const tags = [];
+    if (x.codec) tags.push(`<span class="tc-tag">${tcEsc(x.codec.toUpperCase())}</span>`);
+    if (x.pixFmt) tags.push(`<span class="tc-tag">${tcEsc(x.pixFmt)}</span>`);
+    if (x.width && x.height) tags.push(`<span class="tc-tag">${x.width}×${x.height}</span>`);
+    if (x.bitrateMbps) tags.push(`<span class="tc-tag ${x.bitrateMbps > s.maxBitrateMbps ? 'warn' : ''}">${x.bitrateMbps} Mbps</span>`);
+    if (x.audioCodec) tags.push(`<span class="tc-tag">${tcEsc(x.audioCodec.toUpperCase())}</span>`);
+    (x.reasons || []).forEach(r => tags.push(`<span class="tc-tag warn">${tcEsc(r)}</span>`));
+    if (x.status === 'done' && x.outputBytes) tags.push(`<span class="tc-tag ok">产物 ${fmtBytes(x.outputBytes)}</span>`);
+    if (x.error) tags.push(`<span class="tc-tag warn" title="${tcEsc(x.error)}">${tcEsc(x.error.slice(0, 110))}</span>`);
+
+    let actions = '';
+    if (x.status === 'pending' || x.status === 'failed')
+      actions = `<button class="btn primary sm" data-act="enqueue" data-key="${tcEsc(x.key)}">转化</button>`;
+    else if (x.status === 'queued' || x.status === 'running')
+      actions = `<button class="btn ghost sm" data-act="cancel" data-key="${tcEsc(x.key)}">取消</button>`;
+    else if (x.status === 'done')
+      actions = `<button class="btn ghost sm" data-act="retry" data-key="${tcEsc(x.key)}">重转</button>`;
+    actions += `<button class="btn ghost sm" data-act="remove" data-key="${tcEsc(x.key)}">移除记录</button>`;
+
+    const showBar = x.status === 'running' || x.status === 'queued' || x.status === 'done';
+    return `<div class="tc-row">
+      <input type="checkbox" data-pick="${tcEsc(x.key)}" ${canPick ? '' : 'disabled'} ${tcSelected.has(x.key) ? 'checked' : ''}>
+      <div class="tc-main">
+        <div class="tc-name">${tcEsc(x.relativePath)}</div>
+        <div class="tc-sub">${tcEsc(x.categoryName)} · 原文件 ${fmtBytes(x.sourceBytes)} · ${tcStatusLabel(x.status)}</div>
+        <div class="tc-tags">${tags.join('')}</div>
+        ${showBar ? `<div class="tc-progress-row"><div class="tc-bar"><i style="width:${Math.min(100, Math.max(0, x.progress || 0))}%"></i></div><span class="tc-pct">${Math.round(x.progress || 0)}%</span></div>` : ''}
+      </div>
+      <div class="tc-actions">${actions}</div>
+    </div>`;
+  }).join('');
+}
+
+async function tcEnqueue(keys) {
+  if (!keys.length) return;
+  showMsg('tcMsg', '');
+  try {
+    const r = await api('/api/transcode/enqueue', { method: 'POST', body: { keys } });
+    tcSelected.clear();
+    tcState = r.state;
+    renderTranscode();
+    tcSchedulePoll();
+    toast(r.queued ? `已加入转化队列 ${r.queued} 个文件` : '没有可加入的文件');
+  } catch (err) { showMsg('tcMsg', err.message, true); }
+}
+
+$('tcScanBtn').onclick = async () => {
+  const btn = $('tcScanBtn');
+  btn.disabled = true; btn.textContent = '扫描中…';
+  showMsg('tcMsg', '');
+  try {
+    tcState = await api('/api/transcode/scan', { method: 'POST' });
+    renderTranscode();
+    tcSchedulePoll();
+    toast(`扫描完成：待转化 ${tcState.pending} 个，已完成 ${tcState.done} 个`);
+  } catch (err) { showMsg('tcMsg', err.message, true); }
+  finally { btn.disabled = false; btn.textContent = '🔍 扫描全部分类'; }
+};
+$('tcRefreshBtn').onclick = () => loadTranscodeState();
+$('tcBatchBtn').onclick = () => tcEnqueue((tcState?.items || []).filter(x => x.status === 'pending' || x.status === 'failed').map(x => x.key));
+$('tcSelectedBtn').onclick = () => tcEnqueue([...tcSelected]);
+$('tcFilter').onchange = () => renderTranscode();
+$('tcSelectAll').onchange = () => {
+  const pickable = (tcState?.items || []).filter(x => {
+    const f = $('tcFilter').value;
+    if (f === 'active') return false;
+    if (f !== 'all' && x.status !== f) return false;
+    return x.status === 'pending' || x.status === 'failed';
+  }).map(x => x.key);
+  tcSelected = $('tcSelectAll').checked ? new Set(pickable) : new Set();
+  renderTranscode();
+};
+$('tcList').addEventListener('change', e => {
+  const key = e.target.dataset?.pick;
+  if (!key) return;
+  if (e.target.checked) tcSelected.add(key); else tcSelected.delete(key);
+  renderTranscode();
+});
+$('tcList').addEventListener('click', async e => {
+  const btn = e.target.closest('button[data-act]');
+  if (!btn) return;
+  const key = btn.dataset.key, act = btn.dataset.act;
+  try {
+    if (act === 'enqueue' || act === 'retry') {
+      if (act === 'retry') await tcDeleteItem(key, false);
+      await tcEnqueue([key]);
+    } else if (act === 'cancel') {
+      tcState = await api('/api/transcode/cancel', { method: 'POST', body: { key } });
+      renderTranscode(); tcSchedulePoll(); toast('已取消');
+    } else if (act === 'remove') {
+      if (!confirm('移除该文件的转码记录？已生成的 TV 兼容版也会一并删除（原始文件不受影响）。')) return;
+      await tcDeleteItem(key, true);
+      toast('已移除');
+    }
+  } catch (err) { showMsg('tcMsg', err.message, true); }
+});
+async function tcDeleteItem(key, deleteFile) {
+  tcState = await api('/api/transcode/item', { method: 'DELETE', body: { key, deleteFile } });
+  tcSelected.delete(key);
+  renderTranscode(); tcSchedulePoll();
+}
 
 // 启动：尝试恢复登录态
 (async () => {

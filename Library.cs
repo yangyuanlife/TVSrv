@@ -21,6 +21,8 @@ public sealed class EpisodeEntry
     public string FileName { get; set; } = "";
     public string Url { get; set; } = "";
     public bool IsRange { get; set; }
+    /// <summary>已完成的 TV 兼容版 URL；Web/PC 播放 Url，Android TV 有值时优先播放此地址。</summary>
+    public string? TvUrl { get; set; }
 }
 
 public sealed class SeriesInfo
@@ -126,8 +128,13 @@ public sealed class LibraryService
         { "tvshow.nfo", "series.nfo", "folder.nfo" };
 
     private readonly Store _store;
+    private readonly TranscodeService? _transcodes;
 
-    public LibraryService(Store store) => _store = store;
+    public LibraryService(Store store, TranscodeService? transcodes = null)
+    {
+        _store = store;
+        _transcodes = transcodes;
+    }
 
     public static int TypeIdOf(string categoryId)
     {
@@ -272,7 +279,7 @@ public sealed class LibraryService
     }
 
     /// <summary>递归枚举分类目录下所有视频文件，跳过隐藏/系统目录。</summary>
-    private static IEnumerable<string> WalkVideoFiles(string root)
+    public static IEnumerable<string> WalkVideoFiles(string root)
     {
         var stack = new Stack<string>();
         stack.Push(root);
@@ -479,12 +486,17 @@ public sealed class LibraryService
             if (!Directory.Exists(cat.Path)) continue;
             string UrlOf(string rel) =>
                 baseUrl + "/media/" + Uri.EscapeDataString(cat.Id) + "/" + EncodeRelative(rel) + tokenSuffix;
+            string? TvUrlOf(string rel)
+            {
+                var outRel = _transcodes?.GetOutputRelative(cat.Id, rel);
+                return outRel == null ? null : UrlOf(outRel);
+            }
 
             var mode = (cat.Mode ?? "auto").Trim().ToLowerInvariant();
             if (mode == "auto") mode = DetectMode(cat.Path);
             if (mode == "videos")
             {
-                ScanVideos(result, UrlOf, cat);
+                ScanVideos(result, UrlOf, TvUrlOf, cat);
                 continue;
             }
 
@@ -567,6 +579,9 @@ public sealed class LibraryService
                     }
                 }
 
+                foreach (var ep in episodes)
+                    ep.TvUrl = TvUrlOf(seriesName + "/" + ep.FileName);
+
                 var displayName = string.IsNullOrWhiteSpace(nfo.title) ? seriesName : nfo.title!;
                 result.Add(new SeriesInfo
                 {
@@ -594,7 +609,8 @@ public sealed class LibraryService
     }
 
     /// <summary>视频文件模式：递归扫描多级目录，每个视频独立成条目，优先使用同名或 -poster 封面。</summary>
-    private static void ScanVideos(List<SeriesInfo> result, Func<string, string> urlOf, LibraryCategory cat)
+    private static void ScanVideos(List<SeriesInfo> result, Func<string, string> urlOf,
+        Func<string, string?> tvUrlOf, LibraryCategory cat)
     {
         var root = Path.GetFullPath(cat.Path);
         var videos = WalkVideoFiles(root).OrderBy(f => f, StringComparer.CurrentCulture).ToArray();
@@ -643,7 +659,7 @@ public sealed class LibraryService
                 MetaPath = rel,
                 Episodes = new List<EpisodeEntry>
                 {
-                    new() { Label = baseName, FileName = fileName, Url = url }
+                    new() { Label = baseName, FileName = fileName, Url = url, TvUrl = tvUrlOf(rel) }
                 }
             });
         }

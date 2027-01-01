@@ -19,10 +19,12 @@ var port = portArg != null && int.TryParse(portArg.Split('=')[1], out var p)
 builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
 
 var store = new Store(builder.Configuration);
-var library = new LibraryService(store);
+var transcodes = new TranscodeService(store);
+var library = new LibraryService(store, transcodes);
 var covers = new CoverService(store);
 var deletes = new DeleteService(store);
 builder.Services.AddSingleton(store);
+builder.Services.AddSingleton(transcodes);
 builder.Services.AddSingleton(library);
 builder.Services.AddSingleton(covers);
 builder.Services.AddSingleton(deletes);
@@ -401,6 +403,7 @@ api.MapDelete("/series", ([FromBody] DeleteSeriesReq req, HttpContext ctx) =>
     {
         var info = deletes.DeleteSeries(req.CategoryId!, req.MetaPath, req.FolderName);
         if (info == null) return Results.Json(new { error = "找不到该视频或剧集目录" }, statusCode: 404);
+        transcodes.PruneForPrefix(req.CategoryId!, (req.MetaPath ?? req.FolderName ?? "").Trim('/'));
         store.PruneHistory(info.SeriesId);
         store.PruneRatings(info.SeriesId);
         return Results.Ok(new
@@ -440,6 +443,8 @@ api.MapDelete("/episode", ([FromBody] DeleteEpisodeReq req, HttpContext ctx) =>
     {
         var info = deletes.DeleteEpisode(req.CategoryId!, req.MetaPath, req.FolderName, req.EpisodeFile);
         if (info == null) return Results.Json(new { error = "找不到该选集文件" }, statusCode: 404);
+        var epRel = ((req.MetaPath ?? req.FolderName ?? "").Trim('/') + "/" + (req.EpisodeFile ?? "")).Trim('/');
+        transcodes.PruneForPrefix(req.CategoryId!, epRel);
         store.PruneHistory(info.SeriesId, req.EpisodeLabel);
         return Results.Ok(new
         {
@@ -451,6 +456,51 @@ api.MapDelete("/episode", ([FromBody] DeleteEpisodeReq req, HttpContext ctx) =>
     {
         return Results.Json(new { error = "删除失败：" + ex.Message }, statusCode: 500);
     }
+});
+
+// ---- TV 兼容版转码（仅管理员） ----
+api.MapGet("/transcode/state", (HttpContext ctx) =>
+{
+    if (!CheckAdmin(ctx, out _)) return Results.Json(new { error = "需要管理员权限" }, statusCode: 403);
+    return Results.Ok(transcodes.State());
+});
+
+api.MapPost("/transcode/scan", async (HttpContext ctx) =>
+{
+    if (!CheckAdmin(ctx, out _)) return Results.Json(new { error = "需要管理员权限" }, statusCode: 403);
+    try
+    {
+        var state = await Task.Run(() => transcodes.Scan());
+        return Results.Ok(state);
+    }
+    catch (Exception ex)
+    {
+        return Results.Json(new { error = ex.Message }, statusCode: 500);
+    }
+});
+
+api.MapPost("/transcode/enqueue", (TranscodeEnqueueReq req, HttpContext ctx) =>
+{
+    if (!CheckAdmin(ctx, out _)) return Results.Json(new { error = "需要管理员权限" }, statusCode: 403);
+    var keys = req.Keys ?? new List<string>();
+    if (keys.Count == 0 && !string.IsNullOrWhiteSpace(req.Key)) keys = new List<string> { req.Key! };
+    if (keys.Count == 0) return Results.Json(new { error = "请选择要转化的文件" }, statusCode: 400);
+    return Results.Ok(transcodes.Enqueue(keys));
+});
+
+api.MapPost("/transcode/cancel", (TranscodeKeyReq req, HttpContext ctx) =>
+{
+    if (!CheckAdmin(ctx, out _)) return Results.Json(new { error = "需要管理员权限" }, statusCode: 403);
+    if (string.IsNullOrWhiteSpace(req.Key)) return Results.Json(new { error = "缺少文件标识" }, statusCode: 400);
+    transcodes.Cancel(req.Key!);
+    return Results.Ok(transcodes.State());
+});
+
+api.MapDelete("/transcode/item", ([FromBody] TranscodeRemoveReq req, HttpContext ctx) =>
+{
+    if (!CheckAdmin(ctx, out _)) return Results.Json(new { error = "需要管理员权限" }, statusCode: 403);
+    if (string.IsNullOrWhiteSpace(req.Key)) return Results.Json(new { error = "缺少文件标识" }, statusCode: 400);
+    return Results.Ok(transcodes.Remove(req.Key!, req.DeleteFile));
 });
 
 // ---- 剧集评分（按用户隔离，1~5 星） ----
@@ -606,6 +656,7 @@ if (discoverPort > 0)
     Console.WriteLine($" 自动发现:   UDP {discoverPort}  (Android TV 客户端免输地址)");
 Console.WriteLine($" 数据目录:   {Path.GetDirectoryName(store.UsersPath)}");
 Console.WriteLine($" 自动封面:   {(CoverService.Available ? "ffmpeg 就绪" : "未找到 ffmpeg（自动生成封面不可用）")}");
+Console.WriteLine($" TV 转码:    {(TranscodeService.Available ? "ffmpeg 就绪" : "未找到 ffmpeg（TV 兼容版转码不可用）")}");
 Console.WriteLine(" 默认管理员账号密码见同目录 appsettings.json（首次启动生效）");
 Console.WriteLine(" 按 Ctrl+C 停止服务");
 Console.WriteLine("====================================================");
@@ -626,6 +677,9 @@ public sealed record CoverApplyReq(string? CategoryId, string? FolderName, strin
 public sealed record ProgressReq(string? CategoryId, string? SeriesId, string? SeriesName,
     string? EpisodeLabel, double Position, double Duration);
 public sealed record RatingReq(string? SeriesId, int Stars);
+public sealed record TranscodeEnqueueReq(List<string>? Keys, string? Key);
+public sealed record TranscodeKeyReq(string? Key);
+public sealed record TranscodeRemoveReq(string? Key, bool DeleteFile = true);
 
 public sealed class WebAssets
 {

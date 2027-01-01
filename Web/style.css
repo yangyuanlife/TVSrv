@@ -289,3 +289,27 @@ textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37,99,
 .delete-warn { background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; border-radius: 8px; padding: 10px 12px; font-size: 13px; font-weight: 600; margin: 8px 0 12px; }
 .delete-summary { font-size: 14px; font-weight: 600; margin-bottom: 8px; }
 .delete-files { max-height: 180px; overflow-y: auto; background: #f8fafc; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; font-size: 12px; color: var(--muted); line-height: 1.7; word-break: break-all; }
+
+/* TV 兼容版转码管理 */
+.tc-toolbar { flex-wrap: wrap; gap: 12px; }
+.tc-toolbar .sort-select { width: 150px; flex: 0 0 auto; }
+.tc-check { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; font-weight: 400; cursor: pointer; }
+.tc-current { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; padding: 12px 14px; margin: 10px 0; }
+.tc-current-title { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; font-weight: 600; margin-bottom: 8px; word-break: break-all; }
+.tc-bar { height: 7px; border-radius: 99px; background: #dbeafe; overflow: hidden; }
+.tc-bar > i { display: block; height: 100%; background: var(--primary); transition: width .3s; }
+.tc-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.tc-row { display: flex; align-items: flex-start; gap: 12px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; box-shadow: var(--shadow); }
+.tc-row input[type=checkbox] { margin-top: 5px; flex: 0 0 auto; }
+.tc-main { flex: 1; min-width: 0; }
+.tc-name { font-size: 14px; font-weight: 600; word-break: break-all; }
+.tc-sub { font-size: 12px; color: var(--muted); margin-top: 2px; word-break: break-all; }
+.tc-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+.tc-tag { font-size: 11px; padding: 2px 8px; border-radius: 99px; background: #f1f5f9; color: #475569; }
+.tc-tag.warn { background: #fef2f2; color: #b91c1c; }
+.tc-tag.ok { background: #ecfdf5; color: #047857; }
+.tc-progress-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.tc-progress-row .tc-bar { flex: 1; }
+.tc-pct { font-size: 12px; color: var(--primary); font-weight: 600; min-width: 42px; text-align: right; }
+.tc-actions { display: flex; flex-wrap: wrap; gap: 6px; flex: 0 0 auto; }
+.tc-empty { text-align: center; color: var(--muted); padding: 36px 16px; background: var(--card); border: 1px dashed var(--line); border-radius: 10px; }
