@@ -34,6 +34,13 @@ input[type=text], input[type=password], input[type=search], select {
 }
 input:focus, select:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37,99,235,.12); }
 .btn { padding: 9px 16px; border: 1px solid transparent; border-radius: 8px; cursor: pointer; font-size: 14px; font-weight: 600; }
+.btn:disabled { opacity: .65; cursor: not-allowed; }
+.btn.loading::before {
+  content: ""; display: inline-block; width: 13px; height: 13px; margin-right: 7px;
+  vertical-align: -2px; border: 2px solid currentColor; border-right-color: transparent;
+  border-radius: 50%; animation: tvsrv-spin .7s linear infinite;
+}
+@keyframes tvsrv-spin { to { transform: rotate(360deg); } }
 .btn.primary { background: var(--primary); color: #fff; }
 .btn.primary:hover { background: var(--primary-hover); }
 .btn.ghost { background: #fff; border-color: var(--line); color: var(--text); }
@@ -45,6 +52,12 @@ input:focus, select:focus { border-color: var(--primary); box-shadow: 0 0 0 3px 
 .msg { color: var(--primary); font-size: 13px; margin-top: 12px; min-height: 18px; }
 .msg.inline { display: inline-block; margin-left: 10px; }
 .msg.error { color: var(--danger); }
+.msg.loading { color: var(--muted); }
+.msg.loading::before {
+  content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 7px;
+  vertical-align: -2px; border: 2px solid var(--primary); border-right-color: transparent;
+  border-radius: 50%; animation: tvsrv-spin .7s linear infinite;
+}
 
 /* 顶栏 */
 #appView { height: 100vh; display: flex; flex-direction: column; }

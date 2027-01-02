@@ -28,6 +28,10 @@ builder.Services.AddSingleton(transcodes);
 builder.Services.AddSingleton(library);
 builder.Services.AddSingleton(covers);
 builder.Services.AddSingleton(deletes);
+// 响应不序列化 null 字段：安卓端 JSONObject.optString 对 null 会返回 "null" 字符串，
+// 曾导致 tvUrl=null 时播放地址变成 "null"，全部视频无法播放（v1.4.4 返工）
+builder.Services.ConfigureHttpJsonOptions(o =>
+    o.SerializerOptions.DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull);
 
 var app = builder.Build();
 

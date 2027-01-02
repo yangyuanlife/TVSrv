@@ -96,6 +96,31 @@ function showMsg(id, text, isErr = false) {
   el.className = 'msg' + (isErr ? ' error' : '');
 }
 
+// 统一的保存/修改 loading 反馈：禁用按钮防重复提交 + 旋转圈 + 进行中文案，并同步提示区
+async function withLoading(btn, busyText, fn, msgId = null, msgText = null) {
+  if (!btn || btn.disabled) return;
+  const origHTML = btn.innerHTML;
+  btn.disabled = true;
+  btn.classList.add('loading');
+  btn.textContent = busyText;
+  if (msgId && msgText) {
+    const el = $(msgId);
+    if (el) { el.textContent = msgText; el.className = 'msg loading'; }
+  }
+  try {
+    return await fn();
+  } finally {
+    btn.classList.remove('loading');
+    btn.innerHTML = origHTML;
+    btn.disabled = false;
+    if (msgId) {
+      const el = $(msgId);
+      // 成功/失败分支若已写入结果，class 不再是 loading；否则清掉「请稍后」避免残留
+      if (el && el.classList.contains('loading')) showMsg(msgId, '');
+    }
+  }
+}
+
 function fmtTime(sec) {
   sec = Math.max(0, Math.floor(sec || 0));
   const m = Math.floor(sec / 60), s = sec % 60;
@@ -142,16 +167,18 @@ function switchTab(name, opts = {}) {
 $('loginForm').addEventListener('submit', async e => {
   e.preventDefault();
   $('loginErr').textContent = '';
-  try {
-    const r = await api('/api/auth/login', {
-      method: 'POST',
-      body: { username: $('loginUser').value.trim(), password: $('loginPass').value }
-    });
-    token = r.token; me = r;
-    localStorage.setItem('tvl_token', token);
-    $('loginPass').value = '';
-    await enterApp();
-  } catch (err) { $('loginErr').textContent = err.message; }
+  await withLoading($('loginForm').querySelector('button[type=submit]'), '登录中，请稍后…', async () => {
+    try {
+      const r = await api('/api/auth/login', {
+        method: 'POST',
+        body: { username: $('loginUser').value.trim(), password: $('loginPass').value }
+      });
+      token = r.token; me = r;
+      localStorage.setItem('tvl_token', token);
+      $('loginPass').value = '';
+      await enterApp();
+    } catch (err) { $('loginErr').textContent = err.message; }
+  });
 });
 
 async function enterApp() {
@@ -232,10 +259,12 @@ function renderContinue() {
   if (!box.children.length) $('continueSection').classList.add('hidden');
 }
 
-$('clearHistoryBtn').onclick = async () => {
+$('clearHistoryBtn').onclick = () => {
   if (!confirm('确定清空你的播放历史？')) return;
-  try { await api('/api/history', { method: 'DELETE' }); history = []; renderContinue(); toast('已清空'); }
-  catch (err) { toast(err.message); }
+  withLoading($('clearHistoryBtn'), '清空中…', async () => {
+    try { await api('/api/history', { method: 'DELETE' }); history = []; renderContinue(); toast('已清空'); }
+    catch (err) { toast(err.message); }
+  });
 };
 
 async function saveProgress() {
@@ -589,44 +618,42 @@ $('confirmDeleteBtn').onclick = async () => {
   if (!pendingDelete) return;
   const { url, body } = pendingDelete;
   const isEp = url === '/api/episode';
-  $('confirmDeleteBtn').disabled = true;
-  showMsg('deleteMsg', '');
-  try {
-    const r = await api(url, { method: 'DELETE', body });
-    const seriesId = currentSeries?.id;
-    if (isEp) {
-      history = history.filter(h => !(h.seriesId === seriesId && h.episodeLabel === body.episodeLabel));
-      if (currentEpisode?.fileName === body.episodeFile) {
+  await withLoading($('confirmDeleteBtn'), '删除中，请稍后…', async () => {
+    try {
+      const r = await api(url, { method: 'DELETE', body });
+      const seriesId = currentSeries?.id;
+      if (isEp) {
+        history = history.filter(h => !(h.seriesId === seriesId && h.episodeLabel === body.episodeLabel));
+        if (currentEpisode?.fileName === body.episodeFile) {
+          $('player').pause();
+          $('player').removeAttribute('src');
+          $('playerWrap').classList.add('hidden');
+          currentEpisode = null;
+        }
+        closeDeleteModal();
+        toast(r.message || '选集已删除');
+        await loadSeries();
+        const still = currentSeries ? series.find(x => x.id === currentSeries.id) : null;
+        if (still) { currentSeries = still; renderEpisodes(); }
+        else if (currentCategory) await openCategory(currentCategory);
+      } else {
         $('player').pause();
         $('player').removeAttribute('src');
         $('playerWrap').classList.add('hidden');
         currentEpisode = null;
+        history = history.filter(h => h.seriesId !== seriesId);
+        delete ratings[seriesId];
+        currentSeries = null;
+        closeDeleteModal();
+        toast(r.message || '已删除');
+        await loadCategories();
+        if (currentCategory) await openCategory(currentCategory);
+        else renderContinue();
       }
-      closeDeleteModal();
-      toast(r.message || '选集已删除');
-      await loadSeries();
-      const still = currentSeries ? series.find(x => x.id === currentSeries.id) : null;
-      if (still) { currentSeries = still; renderEpisodes(); }
-      else if (currentCategory) await openCategory(currentCategory);
-    } else {
-      $('player').pause();
-      $('player').removeAttribute('src');
-      $('playerWrap').classList.add('hidden');
-      currentEpisode = null;
-      history = history.filter(h => h.seriesId !== seriesId);
-      delete ratings[seriesId];
-      currentSeries = null;
-      closeDeleteModal();
-      toast(r.message || '已删除');
-      await loadCategories();
-      if (currentCategory) await openCategory(currentCategory);
-      else renderContinue();
+    } catch (err) {
+      showMsg('deleteMsg', err.message, true);
     }
-  } catch (err) {
-    showMsg('deleteMsg', err.message, true);
-  } finally {
-    $('confirmDeleteBtn').disabled = false;
-  }
+  }, 'deleteMsg', '正在删除物理文件，请稍后…');
 };
 
 // ---- 编辑名称、简介与自动封面 ----
@@ -729,32 +756,30 @@ $('regenCoverBtn').onclick = generateCovers;
 
 $('applyCoverBtn').onclick = async () => {
   if (!currentSeries || !coverCandidates || selectedCoverIndex < 0) return;
-  showMsg('editMsg', '');
-  $('applyCoverBtn').disabled = true;
-  try {
-    const r = await api('/api/series/cover/apply', {
-      method: 'POST',
-      body: {
-        categoryId: currentSeries.categoryId,
-        metaPath: currentSeries.metaPath,
-        folderName: currentSeries.folderName,
-        batch: coverCandidates.batch,
-        index: selectedCoverIndex
-      }
-    });
-    currentSeries.picUrl = r.picUrl;
-    $('detailPic').src = r.picUrl;
-    $('detailPic').classList.remove('hidden');
-    $('detailPosterEmpty').classList.add('hidden');
-    showMsg('editMsg', r.message);
-    toast(r.message || '封面已更新');
-    resetCoverCandidates();
-    if (currentCategory) await loadSeries();
-  } catch (err) {
-    showMsg('editMsg', err.message, true);
-  } finally {
-    $('applyCoverBtn').disabled = false;
-  }
+  await withLoading($('applyCoverBtn'), '应用中，请稍后…', async () => {
+    try {
+      const r = await api('/api/series/cover/apply', {
+        method: 'POST',
+        body: {
+          categoryId: currentSeries.categoryId,
+          metaPath: currentSeries.metaPath,
+          folderName: currentSeries.folderName,
+          batch: coverCandidates.batch,
+          index: selectedCoverIndex
+        }
+      });
+      currentSeries.picUrl = r.picUrl;
+      $('detailPic').src = r.picUrl;
+      $('detailPic').classList.remove('hidden');
+      $('detailPosterEmpty').classList.add('hidden');
+      showMsg('editMsg', r.message);
+      toast(r.message || '封面已更新');
+      resetCoverCandidates();
+      if (currentCategory) await loadSeries();
+    } catch (err) {
+      showMsg('editMsg', err.message, true);
+    }
+  }, 'editMsg', '正在应用封面，请稍后…');
 };
 
 // ---- 候选封面放大预览 ----
@@ -827,27 +852,28 @@ document.addEventListener('keydown', e => {
 });
 
 $('saveMetaBtn').onclick = async () => {
-  showMsg('editMsg', '');
-  try {
-    const r = await api('/api/series/meta', {
-      method: 'PUT',
-      body: {
-        categoryId: currentSeries.categoryId,
-        folderName: currentSeries.folderName,
-        metaPath: currentSeries.metaPath,
-        title: $('editTitle').value.trim(),
-        plot: $('editPlot').value
-      }
-    });
-    showMsg('editMsg', r.message);
-    currentSeries.name = r.title;
-    currentSeries.plot = r.plot;
-    $('detailName').textContent = r.title;
-    $('detailPlot').textContent = (r.plot || '').trim() || '暂无剧情简介。';
-    $('editModal').classList.add('hidden');
-    toast(r.message || '已保存到 tvshow.nfo');
-    if (currentCategory) await loadSeries();
-  } catch (err) { showMsg('editMsg', err.message, true); }
+  await withLoading($('saveMetaBtn'), '保存中，请稍后…', async () => {
+    try {
+      const r = await api('/api/series/meta', {
+        method: 'PUT',
+        body: {
+          categoryId: currentSeries.categoryId,
+          folderName: currentSeries.folderName,
+          metaPath: currentSeries.metaPath,
+          title: $('editTitle').value.trim(),
+          plot: $('editPlot').value
+        }
+      });
+      showMsg('editMsg', r.message);
+      currentSeries.name = r.title;
+      currentSeries.plot = r.plot;
+      $('detailName').textContent = r.title;
+      $('detailPlot').textContent = (r.plot || '').trim() || '暂无剧情简介。';
+      $('editModal').classList.add('hidden');
+      toast(r.message || '已保存到 tvshow.nfo');
+      if (currentCategory) await loadSeries();
+    } catch (err) { showMsg('editMsg', err.message, true); }
+  }, 'editMsg', '正在保存剧集资料，请稍后…');
 };
 
 // ---- 分类配置 ----
@@ -897,14 +923,16 @@ $('saveCfgBtn').onclick = async () => {
     showMsg('cfgMsg', '请为每个分类同时填写名称和路径（或删除空行）', true);
     return;
   }
-  try {
-    const r = await api('/api/config', {
-      method: 'PUT', body: { categories: cats, rangeMode: $('cfgRange').value }
-    });
-    showMsg('cfgMsg', r.message);
-    toast('配置已保存，正在刷新分类…');
-    await loadCategories();
-  } catch (err) { showMsg('cfgMsg', err.message, true); }
+  await withLoading($('saveCfgBtn'), '保存中，请稍后…', async () => {
+    try {
+      const r = await api('/api/config', {
+        method: 'PUT', body: { categories: cats, rangeMode: $('cfgRange').value }
+      });
+      showMsg('cfgMsg', r.message || '配置已保存');
+      toast('配置已保存，正在刷新分类…');
+      await loadCategories();
+    } catch (err) { showMsg('cfgMsg', err.message, true); }
+  }, 'cfgMsg', '正在保存配置，请稍后…');
 };
 
 // ---- 目录选择器（服务端本机目录，Windows / macOS 通用） ----
@@ -984,10 +1012,17 @@ async function loadUsers() {
       const role = u.isAdmin ? '管理员' : '普通用户';
       tr.innerHTML = `<td></td><td>${role}</td><td><button class="btn danger sm">删除</button></td>`;
       tr.children[0].textContent = u.username;
-      tr.querySelector('button').onclick = async () => {
+      const delBtn = tr.querySelector('button');
+      delBtn.onclick = () => {
         if (!confirm(`确定删除用户「${u.username}」？`)) return;
-        try { await api('/api/users/' + encodeURIComponent(u.id), { method: 'DELETE' }); toast('已删除'); loadUsers(); }
-        catch (err) { showMsg('userMsg', err.message, true); }
+        withLoading(delBtn, '删除中…', async () => {
+          try {
+            const r = await api('/api/users/' + encodeURIComponent(u.id), { method: 'DELETE' });
+            showMsg('userMsg', r.message || '已删除用户');
+            toast(`已删除用户「${u.username}」`);
+            await loadUsers();
+          } catch (err) { showMsg('userMsg', err.message, true); }
+        }, 'userMsg', '正在删除用户，请稍后…');
       };
       tb.appendChild(tr);
     }
@@ -995,16 +1030,18 @@ async function loadUsers() {
 }
 
 $('createUserBtn').onclick = async () => {
-  showMsg('userMsg', '');
-  try {
-    const r = await api('/api/users', {
-      method: 'POST',
-      body: { username: $('newUser').value.trim(), password: $('newPass').value, isAdmin: $('newAdmin').checked }
-    });
-    showMsg('userMsg', r.message);
-    $('newUser').value = ''; $('newPass').value = ''; $('newAdmin').checked = false;
-    loadUsers();
-  } catch (err) { showMsg('userMsg', err.message, true); }
+  await withLoading($('createUserBtn'), '创建中，请稍后…', async () => {
+    try {
+      const r = await api('/api/users', {
+        method: 'POST',
+        body: { username: $('newUser').value.trim(), password: $('newPass').value, isAdmin: $('newAdmin').checked }
+      });
+      showMsg('userMsg', r.message || '用户已创建');
+      toast(r.message || '用户已创建');
+      $('newUser').value = ''; $('newPass').value = ''; $('newAdmin').checked = false;
+      await loadUsers();
+    } catch (err) { showMsg('userMsg', err.message, true); }
+  }, 'userMsg', '正在创建用户，请稍后…');
 };
 
 // ---- TVBox 配置 ----
@@ -1028,13 +1065,16 @@ $('changePwdBtn').onclick = async () => {
   showMsg('pwdMsg', '');
   const np = $('newPwd').value, cp = $('confirmPwd').value;
   if (np !== cp) { showMsg('pwdMsg', '两次输入的新密码不一致', true); return; }
-  try {
-    const r = await api('/api/auth/password', {
-      method: 'POST', body: { oldPassword: $('oldPass').value, newPassword: np }
-    });
-    showMsg('pwdMsg', r.message);
-    $('oldPass').value = ''; $('newPwd').value = ''; $('confirmPwd').value = '';
-  } catch (err) { showMsg('pwdMsg', err.message, true); }
+  await withLoading($('changePwdBtn'), '更新中，请稍后…', async () => {
+    try {
+      const r = await api('/api/auth/password', {
+        method: 'POST', body: { oldPassword: $('oldPass').value, newPassword: np }
+      });
+      showMsg('pwdMsg', r.message || '密码已更新');
+      toast(r.message || '密码已更新');
+      $('oldPass').value = ''; $('newPwd').value = ''; $('confirmPwd').value = '';
+    } catch (err) { showMsg('pwdMsg', err.message, true); }
+  }, 'pwdMsg', '正在更新密码，请稍后…');
 };
 
 // ---- TV 兼容版转码管理 ----
@@ -1148,18 +1188,14 @@ async function tcEnqueue(keys) {
   } catch (err) { showMsg('tcMsg', err.message, true); }
 }
 
-$('tcScanBtn').onclick = async () => {
-  const btn = $('tcScanBtn');
-  btn.disabled = true; btn.textContent = '扫描中…';
-  showMsg('tcMsg', '');
+$('tcScanBtn').onclick = () => withLoading($('tcScanBtn'), '扫描中，请稍后…', async () => {
   try {
     tcState = await api('/api/transcode/scan', { method: 'POST' });
     renderTranscode();
     tcSchedulePoll();
     toast(`扫描完成：待转化 ${tcState.pending} 个，已完成 ${tcState.done} 个`);
   } catch (err) { showMsg('tcMsg', err.message, true); }
-  finally { btn.disabled = false; btn.textContent = '🔍 扫描全部分类'; }
-};
+}, 'tcMsg', '正在扫描全部分类，请稍后…');
 $('tcRefreshBtn').onclick = () => loadTranscodeState();
 $('tcBatchBtn').onclick = () => tcEnqueue((tcState?.items || []).filter(x => x.status === 'pending' || x.status === 'failed').map(x => x.key));
 $('tcSelectedBtn').onclick = () => tcEnqueue([...tcSelected]);
